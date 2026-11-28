@@ -10,11 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import __version__
 from ..algorithms.catalogo import ALGORITMOS
-from ..application import comparar_algoritmos, consultar_evidencia, ejecutar_busqueda
+from ..application import (comparar_algoritmos, consultar_evidencia, eliminar_mapa_importado,
+                           ejecutar_busqueda, importar_mapa)
 from ..domain.sesion import SesionNavegacion
 from ..infrastructure.evidencia import RepositorioEvidencia
-from ..infrastructure.repositorio import RepositorioDataset
-from .esquemas import ConsultaBase, PeticionBuscar, PeticionComparar
+from ..infrastructure.repositorio import RepositorioDataset, carpeta_importados
+from .esquemas import ConsultaBase, PeticionBuscar, PeticionComparar, PeticionImportarMapa
 
 router = APIRouter()
 
@@ -22,7 +23,7 @@ router = APIRouter()
 @lru_cache(maxsize=1)
 def obtener_repositorio() -> RepositorioDataset:
     """Un único repositorio para todo el proceso: comparte su caché de mapas."""
-    return RepositorioDataset()
+    return RepositorioDataset(carpeta_importados=carpeta_importados())
 
 
 @lru_cache(maxsize=1)
@@ -63,20 +64,41 @@ def _algoritmo_existente(clave: str) -> str:
     return clave
 
 
-@lru_cache(maxsize=None)
-def _vertices(repo: RepositorioDataset, nombre: str) -> int:
+@lru_cache(maxsize=64)
+def _vertices(repo: RepositorioDataset, nombre: str, _version: str) -> int:
     return sum(1 for _ in repo.mapa(nombre).posiciones_transitables())
+
+
+def _resumen_mapa(repo: RepositorioDataset, nombre: str) -> dict:
+    mapa = repo.mapa(nombre)
+    escenarios = repo.ruta_escenarios(nombre)
+    return {'nombre': nombre, 'alto': mapa.alto, 'ancho': mapa.ancho,
+            'vertices': _vertices(repo, nombre, str(repo.ruta_mapa(nombre).stat().st_mtime_ns)),
+            'escenarios': len(repo.escenarios(nombre)) if escenarios.exists() else 0,
+            'origen': 'importado' if repo.es_importado(nombre) else 'dataset'}
 
 
 @router.get('/mapas')
 def mapas(repo: RepositorioDataset = Repositorio):
-    resultado = []
-    for nombre in repo.listar_mapas():
-        mapa = repo.mapa(nombre)
-        resultado.append({'nombre': nombre, 'alto': mapa.alto, 'ancho': mapa.ancho,
-                          'vertices': _vertices(repo, nombre),
-                          'escenarios': len(repo.escenarios(nombre))})
-    return resultado
+    return [_resumen_mapa(repo, nombre) for nombre in repo.listar_mapas()]
+
+
+@router.post('/mapas', status_code=201)
+def subir_mapa(peticion: PeticionImportarMapa, repo: RepositorioDataset = Repositorio):
+    """Agrega un mapa al sistema. Sin .scen, el motor genera casos con su óptimo (Dijkstra)."""
+    if peticion.nombre in repo.listar_mapas():
+        raise HTTPException(409, f'Ya existe un mapa llamado {peticion.nombre!r}')
+    informe = importar_mapa(repo, peticion.nombre, peticion.mapa, peticion.escenarios)
+    return {**informe, 'resumen': _resumen_mapa(repo, peticion.nombre)}
+
+
+@router.delete('/mapas/{nombre}', status_code=204)
+def eliminar_mapa(nombre: str, repo: RepositorioDataset = Repositorio):
+    """Solo se pueden eliminar mapas importados; el dataset del benchmark es de solo lectura."""
+    _mapa_existente(repo, nombre)
+    if not repo.es_importado(nombre):
+        raise HTTPException(403, f'{nombre!r} pertenece al dataset del benchmark y no se elimina')
+    eliminar_mapa_importado(repo, nombre)
 
 
 @router.get('/mapas/{nombre}')
