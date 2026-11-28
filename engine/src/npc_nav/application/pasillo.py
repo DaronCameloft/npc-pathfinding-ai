@@ -100,11 +100,25 @@ def analizar_pasillo(mapa: Mapa, zona, direccion: str = 'horizontal',
         entradas = tuple(p for p in celdas if p[0] == f0)
         salidas = tuple(p for p in celdas if p[0] == f1)
 
+    resultado, caminos, corte, aumentos, tiempo_ms = calcular_flujo(
+        celdas, entradas, salidas, sesion.vecinos)
+    return AnalisisPasillo(
+        mapa=mapa.nombre, zona=(f0, c0, f1, c1), direccion=direccion,
+        entradas=entradas, salidas=salidas, celdas=len(celdas),
+        flujo_maximo=int(resultado.valor), caminos=caminos,
+        corte=corte, aumentos=aumentos,
+        bloqueadas=tuple(sorted(sesion.bloqueadas)), tiempo_ms=tiempo_ms,
+    )
+
+
+def calcular_flujo(celdas, entradas, salidas, vecinos):
+    """Obtiene rutas disjuntas y corte con capacidad unitaria por vértice."""
+    dominio = set(celdas)
     sin_limite = len(celdas) + 1
     red = {FUENTE: {('e', p): sin_limite for p in entradas}}
     for p in celdas:
         red[('e', p)] = {('s', p): 1}
-        red[('s', p)] = {('e', q): sin_limite for q, _ in sesion.vecinos(p) if dentro(q)}
+        red[('s', p)] = {('e', q): sin_limite for q, _ in vecinos(p) if q in dominio}
     for p in salidas:
         red[('s', p)][SUMIDERO] = sin_limite
 
@@ -115,13 +129,7 @@ def analizar_pasillo(mapa: Mapa, zona, direccion: str = 'horizontal',
 
     corte = tuple(p for p in celdas
                   if ('e', p) in resultado.lado_fuente and ('s', p) not in resultado.lado_fuente)
-    return AnalisisPasillo(
-        mapa=mapa.nombre, zona=(f0, c0, f1, c1), direccion=direccion,
-        entradas=entradas, salidas=salidas, celdas=len(celdas),
-        flujo_maximo=int(resultado.valor), caminos=_descomponer(resultado.flujo),
-        corte=corte, aumentos=tuple(aumentos.aumentos),
-        bloqueadas=tuple(sorted(sesion.bloqueadas)), tiempo_ms=tiempo_ms,
-    )
+    return resultado, _descomponer(resultado.flujo), corte, tuple(aumentos.aumentos), tiempo_ms
 
 
 def _descomponer(flujo: dict) -> tuple[tuple[Posicion, ...], ...]:
