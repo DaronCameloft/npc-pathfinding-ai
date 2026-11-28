@@ -145,6 +145,18 @@ Ambos usan `application/navegacion.py`: **un NPC, un estado de obstáculos y var
 
 No se puede bloquear la celda del NPC ni el destino (422).
 
+### Dataset abierto: `POST /mapas` y `DELETE /mapas/{nombre}`
+
+`application/importacion.py` incorpora cualquier mapa en formato Moving AI. Cuerpo: `{"nombre": "arena", "mapa": "<texto del .map>", "escenarios": "<texto del .map.scen>" | null}`.
+
+1. Valida el formato con el mismo lector del benchmark. Rechaza mapas de más de 1536 celdas por lado o 1,2 M de celdas.
+2. Si no viene `.scen`, genera 20 consultas en la región conectada más grande y calcula su óptimo con **Dijkstra**.
+3. Aplica las reglas de `npc-nav validar`: extremos transitables, misma región (UFDS) y cota octil.
+4. Ejecuta A* en 10 casos repartidos por el `.scen` y los compara con el costo de referencia (`comprobacion`).
+5. Guarda el par en `NPC_IMPORT_DIR` (por defecto, una carpeta temporal del sistema).
+
+Desde ese momento todos los endpoints aceptan el mapa por su nombre. `GET /mapas` lo marca con `"origen": "importado"`. Se admiten hasta 8 importados. El benchmark (`data/`) es de solo lectura: un nombre repetido devuelve 409 y borrar un mapa del benchmark devuelve 403. En Render el disco es efímero, así que los importados se pierden cuando el servicio se reinicia o se duerme.
+
 ### Algoritmos complementarios: `/patrullaje`, `/pasillo` y `/botin`
 
 No buscan una ruta origen→destino; cada uno tiene su caso de uso en `application/` (ver `src/npc_nav/algorithms/README.md`).
