@@ -101,6 +101,12 @@ def _octil(a: Posicion, b: Posicion) -> Costo:
     return (df - dc, dc) if df > dc else (dc - df, df)
 
 
+def _afectadas_octil(cambiadas):
+    for fila, columna in cambiadas:
+        yield fila, columna
+        yield from ((fila + df, columna + dc) for df, dc in _VECINDAD)
+
+
 class DStarLite:
     """Planificador con estado para un NPC que va de `inicio` a `meta`.
 
@@ -108,8 +114,11 @@ class DStarLite:
     vez que cambian obstáculos. Entre cambios, la ruta restante sigue siendo válida.
     """
 
-    def __init__(self, grafo, inicio: Posicion, meta: Posicion):
+    def __init__(self, grafo, inicio: Posicion, meta: Posicion, *,
+                 distancia=_octil, vertices_afectados=_afectadas_octil):
         self.grafo = grafo
+        self._distancia = distancia
+        self._vertices_afectados = vertices_afectados
         self.inicio = inicio
         self.meta = meta
         self._ultimo = inicio
@@ -123,7 +132,7 @@ class DStarLite:
 
     # -- consultas -----------------------------------------------------------
     def _h(self, s: Posicion) -> float:
-        return _valor(_octil(self.inicio, s))
+        return _valor(self._distancia(self.inicio, s))
 
     def _clave(self, s: Posicion) -> tuple[float, float]:            # 2.
         g, rhs = self.g.get(s), self.rhs.get(s)
@@ -135,7 +144,7 @@ class DStarLite:
             minimo = g if _valor(g) <= _valor(rhs) else rhs
         if minimo is None:
             return _INFINITO
-        h = _octil(self.inicio, s)
+        h = self._distancia(self.inicio, s)
         return (_valor((minimo[0] + h[0] + self.km[0], minimo[1] + h[1] + self.km[1])),
                 _valor(minimo))
 
@@ -250,13 +259,9 @@ class DStarLite:
         """El NPC está en `inicio` y cambiaron las celdas `cambiadas` (líneas 13-15)."""
         if not self._planificado:
             raise RuntimeError('Llame a planificar() antes de replanificar()')
-        self.km = _suma(self.km, _octil(self._ultimo, inicio))       # 13.
+        self.km = _suma(self.km, self._distancia(self._ultimo, inicio))  # 13.
         self.inicio = self._ultimo = inicio
-        afectadas = set()
-        for fila, columna in cambiadas:                              # 14.
-            afectadas.add((fila, columna))
-            afectadas.update((fila + df, columna + dc) for df, dc in _VECINDAD)
-        for celda in sorted(afectadas):
+        for celda in sorted(set(self._vertices_afectados(cambiadas))):  # 14.
             mejor = None if celda == self.meta else self._recalcular_rhs(celda)
             self._actualizar_vertice(celda, observador, mejor)
         self._calcular_ruta_minima(observador)                       # 15.
