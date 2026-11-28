@@ -31,8 +31,8 @@ from ..domain.movimiento import distancia_octil
 from .contrato import NULO, SIN_RUTA, ResultadoBusqueda, reconstruir_ruta
 
 
-def voraz(grafo, inicio, destino, observador=NULO) -> ResultadoBusqueda:
-    h = lambda posicion: distancia_octil(posicion, destino)
+def voraz(grafo, inicio, destino, observador=NULO, *, distancia=distancia_octil) -> ResultadoBusqueda:
+    h = lambda posicion: distancia(posicion, destino)
     orden = count()
 
     g = {inicio: 0.0}                                          # 1.

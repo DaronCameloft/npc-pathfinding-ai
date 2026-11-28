@@ -35,8 +35,8 @@ from ..domain.movimiento import distancia_octil
 from .contrato import NULO, SIN_RUTA, ResultadoBusqueda, reconstruir_ruta
 
 
-def astar(grafo, inicio, destino, observador=NULO) -> ResultadoBusqueda:
-    h = lambda posicion: distancia_octil(posicion, destino)
+def astar(grafo, inicio, destino, observador=NULO, *, distancia=distancia_octil) -> ResultadoBusqueda:
+    h = lambda posicion: distancia(posicion, destino)
     orden = count()
 
     # 1. el inicio entra a la frontera con g = 0

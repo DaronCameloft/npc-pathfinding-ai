@@ -66,6 +66,16 @@ export function cargarComplementarios(): Promise<ComplementarioInfo[]> {
 
 const mapas = new Map<string, Promise<MapaDetalle>>()
 
+/** Vuelve a pedir la lista de mapas (tras subir o eliminar uno). */
+export async function recargarMapas(): Promise<void> {
+  motor.mapas = await api.mapas()
+}
+
+/** Olvida el terreno guardado de un mapa eliminado. */
+export function olvidarMapa(nombre: string): void {
+  mapas.delete(nombre)
+}
+
 /** Terreno de un mapa, pedido una sola vez por sesión del navegador. */
 export function cargarMapa(nombre: string): Promise<MapaDetalle> {
   if (!mapas.has(nombre)) {

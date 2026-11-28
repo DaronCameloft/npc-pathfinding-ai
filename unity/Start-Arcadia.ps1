@@ -1,7 +1,9 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [switch]$EngineOnly
+    [switch]$EngineOnly,
+    [ValidateRange(1024, 65535)][int]$Port = 8000,
+    [string]$GamePath
 )
 
 Set-StrictMode -Version Latest
@@ -12,8 +14,10 @@ $engineRoot = Join-Path $repositoryRoot 'engine'
 $projectRoot = Join-Path $PSScriptRoot 'Arcadia'
 $logRoot = Join-Path $projectRoot 'Logs'
 $pythonPath = Join-Path $engineRoot '.venv\Scripts\python.exe'
-$gamePath = Join-Path $projectRoot 'Builds\Arcadia\Arcadia.exe'
-$baseUrl = 'http://127.0.0.1:8000'
+if ([string]::IsNullOrWhiteSpace($GamePath)) {
+    $GamePath = Join-Path $projectRoot 'Builds\Arcadia\Arcadia.exe'
+}
+$baseUrl = "http://127.0.0.1:$Port"
 
 function Test-EngineHealth {
     try {
@@ -26,7 +30,7 @@ function Test-EngineHealth {
 function Test-LocalPort {
     $client = New-Object System.Net.Sockets.TcpClient
     try {
-        $connection = $client.BeginConnect('127.0.0.1', 8000, $null, $null)
+        $connection = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
         if (-not $connection.AsyncWaitHandle.WaitOne(500)) { return $false }
         $client.EndConnect($connection)
         return $true
@@ -41,7 +45,7 @@ try {
     }
     else {
         if (Test-LocalPort) {
-            throw "El puerto local 8000 esta ocupado, pero /health no responde como npc-nav. Revisa ese servicio y vuelve a intentar; el lanzador no lo detendra."
+            throw "El puerto local $Port esta ocupado, pero /health no responde como npc-nav. Revisa ese servicio y vuelve a intentar; el lanzador no lo detendra."
         }
         if (-not (Test-Path -LiteralPath $pythonPath -PathType Leaf)) {
             throw "No existe $pythonPath. Prepara el entorno indicado en engine/README.md. Este lanzador no instala dependencias."
@@ -62,7 +66,7 @@ try {
         $stdoutPath = Join-Path $logRoot "engine-$stamp.stdout.log"
         $stderrPath = Join-Path $logRoot "engine-$stamp.stderr.log"
         $server = Start-Process -FilePath $pythonPath `
-            -ArgumentList @('-m', 'uvicorn', 'npc_nav.api.main:app', '--host', '127.0.0.1', '--port', '8000', '--no-access-log') `
+            -ArgumentList @('-m', 'uvicorn', 'npc_nav.api.main:app', '--host', '127.0.0.1', '--port', "$Port", '--no-access-log') `
             -WorkingDirectory $engineRoot -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
 
@@ -73,7 +77,9 @@ try {
             baseUrl = $baseUrl
             stdout = $stdoutPath
             stderr = $stderrPath
-        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logRoot 'launcher-engine.json') -Encoding UTF8
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logRoot $(if ($Port -eq 8000) {
+            'launcher-engine.json'
+        } else { "launcher-engine-$Port.json" })) -Encoding UTF8
 
         Write-Host "Iniciando motor Python (PID $($server.Id))..."
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -114,6 +120,8 @@ try {
     }
 
     # The game is interactive and intentionally opens a visible window.
+    $gamePath = (Resolve-Path -LiteralPath $gamePath).Path
+    $env:ARCADIA_API_URL = $baseUrl
     Start-Process -FilePath $gamePath -WorkingDirectory (Split-Path -Parent $gamePath) | Out-Null
     Write-Host 'Arcadia abierto. Elige tus personajes y pulsa Iniciar recorrido.' -ForegroundColor Green
     exit 0

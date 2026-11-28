@@ -13,6 +13,7 @@ import PasoAPaso from '../features/reproduccion/PasoAPaso.vue'
 import { usePasos } from '../features/reproduccion/usePasos'
 import AnimatedNumber from '../shared/AnimatedNumber.vue'
 import Icon from '../shared/Icon.vue'
+import MapaSelector from '../shared/MapaSelector.vue'
 import Segmented from '../shared/Segmented.vue'
 
 const COLOR_ARBOL = '#c0392b'
@@ -36,9 +37,6 @@ let ticket = 0
 const decisiones = computed(() => red.value?.decisiones ?? [])
 const pasos = usePasos(computed(() => decisiones.value.length), 1100)
 
-const opcionesMapa = computed(() =>
-  motor.mapas.map((m) => ({ valor: m.nombre, etiqueta: m.nombre, detalle: `${(m.vertices / 1000).toFixed(1)}k` })),
-)
 const opcionesCantidad = [
   { valor: '5' as const, etiqueta: '5 puntos' },
   { valor: '7' as const, etiqueta: '7' },
@@ -209,7 +207,7 @@ onMounted(calcular)
         <p class="pagina-sub">La red más corta que conecta los puntos de interés: un árbol de expansión mínima sobre los costos de A*.</p>
       </div>
       <div class="lab-selectores">
-        <Segmented v-model="mapaClave" :opciones="opcionesMapa" etiqueta="Mapa" />
+        <MapaSelector v-model="mapaClave" />
         <Segmented v-model="cantidad" :opciones="opcionesCantidad" etiqueta="Puntos de interés" />
       </div>
     </header>

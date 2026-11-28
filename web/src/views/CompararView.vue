@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api, ErrorApi } from '../core/api'
 import { motor } from '../core/motor'
 import type { Ejecucion, Escenario, MapaDetalle } from '../core/types'
@@ -11,10 +12,15 @@ import { usePlayback, velocidadSugerida } from '../features/reproduccion/usePlay
 import { alternarResaltado, ui } from '../core/ui'
 import CasoSelector from '../shared/CasoSelector.vue'
 import Icon from '../shared/Icon.vue'
-import Segmented from '../shared/Segmented.vue'
+import MapaSelector from '../shared/MapaSelector.vue'
 
-const mapaClave = ref('den011d')
-const caso = ref(375)
+const route = useRoute()
+/** `?mapa=<nombre>` abre un mapa concreto (lo usa la vista Dataset tras subir uno). */
+const pedido = typeof route.query.mapa === 'string' && motor.mapas.some((m) => m.nombre === route.query.mapa)
+  ? route.query.mapa
+  : ''
+const mapaClave = ref(pedido || 'den011d')
+const caso = ref(pedido ? Math.floor((motor.mapas.find((m) => m.nombre === pedido)?.escenarios ?? 1) / 2) : 375)
 const escenario = ref<Escenario | null>(null)
 const detalle = shallowRef<MapaDetalle | null>(null)
 const ejecuciones = shallowRef<Ejecucion[]>([])
@@ -30,9 +36,6 @@ let ticket = 0
 const total = computed(() => Math.max(0, ...ejecuciones.value.map((e) => e.traza.length)))
 const pb = usePlayback(total)
 
-const opcionesMapa = computed(() =>
-  motor.mapas.map((m) => ({ valor: m.nombre, etiqueta: m.nombre, detalle: `${(m.vertices / 1000).toFixed(1)}k` })),
-)
 const totalCasos = computed(() => motor.mapas.find((m) => m.nombre === mapaClave.value)?.escenarios ?? 0)
 
 const filas = computed(() =>
@@ -133,7 +136,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="selectores">
         <CasoSelector v-model="caso" :total="totalCasos" />
-        <Segmented v-model="mapaClave" :opciones="opcionesMapa" etiqueta="Mapa" />
+        <MapaSelector v-model="mapaClave" />
         <button type="button" class="btn colorear" :class="{ activo: ui.resaltarResultados }" :aria-pressed="ui.resaltarResultados" title="Colorea el mejor (verde) y el peor (rojo) de expandidos y costo al terminar" @click="alternarResaltado">
           <span class="muestra" /> Resaltar
         </button>
@@ -147,7 +150,7 @@ onBeforeUnmount(() => {
       <div ref="zonaCompleta" class="izquierda" :class="{ completa: pantallaCompleta }">
         <div v-if="pantallaCompleta" class="barra-completa">
           <CasoSelector v-model="caso" :total="totalCasos" />
-          <Segmented v-model="mapaClave" :opciones="opcionesMapa" etiqueta="Mapa" />
+          <MapaSelector v-model="mapaClave" />
           <span v-if="escenario" class="pill">Óptimo publicado {{ escenario.optimo.toFixed(2) }}</span>
           <button type="button" class="btn colorear" :class="{ activo: ui.resaltarResultados }" :aria-pressed="ui.resaltarResultados" @click="alternarResaltado">
             <span class="muestra" /> Resaltar

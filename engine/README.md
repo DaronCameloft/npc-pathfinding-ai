@@ -112,7 +112,7 @@ Variable de entorno `CORS_ORIGINS`: orígenes adicionales separados por coma (po
 
 | Método | Ruta | Respuesta |
 |---|---|---|
-| GET | `/health` | `{"estado": "ok", "version": "1.3.1"}` |
+| GET | `/health` | `{"estado": "ok", "version": "1.4.0"}` |
 | GET | `/algoritmos` | Catálogo: `clave`, `nombre`, `garantiza_optimo`, `incremental`, `tecnica`, `complejidad`, `referencia` y `pseudocodigo` (`[{numero, texto, nivel}]`, el mismo del docstring). |
 | GET | `/mapas` | Lista con `nombre`, `alto`, `ancho`, `vertices`, `escenarios`. |
 | GET | `/mapas/{nombre}` | `alto`, `ancho` y `filas` de terreno (para dibujar en Canvas). |
@@ -144,6 +144,18 @@ Ambos usan `application/navegacion.py`: **un NPC, un estado de obstáculos y var
 - `/sesiones`: para clientes en tiempo real (Unity). Cada respuesta trae `posicion`, `ruta_restante`, `bloqueadas`, `vigentes` (la última planificación de cada algoritmo) y `nuevas` (las producidas por esa llamada). Cada planificación tiene `motivo`, `estado`, `posicion`, `paso` (movimientos que llevaba el NPC), `ruta`, `costo`, `celdas_cambiadas`, `ruta_afectada` y `metricas`. Las sesiones viven en memoria: expiran tras 30 min sin uso o si el servidor se reinicia (Render se duerme), y entonces responden 404 y el cliente abre otra.
 
 No se puede bloquear la celda del NPC ni el destino (422).
+
+### Dataset abierto: `POST /mapas` y `DELETE /mapas/{nombre}`
+
+`application/importacion.py` incorpora cualquier mapa en formato Moving AI. Cuerpo: `{"nombre": "arena", "mapa": "<texto del .map>", "escenarios": "<texto del .map.scen>" | null}`.
+
+1. Valida el formato con el mismo lector del benchmark. Rechaza mapas de más de 1536 celdas por lado o 1,2 M de celdas.
+2. Si no viene `.scen`, genera 20 consultas en la región conectada más grande y calcula su óptimo con **Dijkstra**.
+3. Aplica las reglas de `npc-nav validar`: extremos transitables, misma región (UFDS) y cota octil.
+4. Ejecuta A* en 10 casos repartidos por el `.scen` y los compara con el costo de referencia (`comprobacion`).
+5. Guarda el par en `NPC_IMPORT_DIR` (por defecto, una carpeta temporal del sistema).
+
+Desde ese momento todos los endpoints aceptan el mapa por su nombre. `GET /mapas` lo marca con `"origen": "importado"`. Se admiten hasta 8 importados. El benchmark (`data/`) es de solo lectura: un nombre repetido devuelve 409 y borrar un mapa del benchmark devuelve 403. En Render el disco es efímero, así que los importados se pierden cuando el servicio se reinicia o se duerme.
 
 ### Algoritmos complementarios: `/patrullaje`, `/pasillo` y `/botin`
 

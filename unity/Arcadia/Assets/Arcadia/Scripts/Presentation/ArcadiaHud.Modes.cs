@@ -18,6 +18,7 @@ namespace Arcadia
         Text[] itemLabels;
         int rowsDrawn, stepsDrawn;
         GardenMode displayed;
+        VoxelGarden voxelGarden;
         GardenModes Modes => game.Modes;
 
         void InitializeModes(RectTransform header)
@@ -30,6 +31,8 @@ namespace Arcadia
                 var selected=(GardenMode)i;
                 modeTabs.Add(Button(tabs,names[i],8+i*115,8,110,36,()=>{Modes.Select(selected);Refresh();}));
             }
+            Button(canvas,"Mundo de bloques",914,27,168,52,
+                ()=>voxelGarden=VoxelGarden.Enter(game,voxelGarden),true);
             graphPanel=Panel("Observatorio del algoritmo",canvas,32,144,378,263,ink);
             graphTitle=Label(graphPanel,"",18,16,342,38,24,cream,FontStyle.Bold);
             technique=Label(graphPanel,"",18,60,342,48,15,mint);

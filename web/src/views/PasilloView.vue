@@ -14,6 +14,7 @@ import PasoAPaso from '../features/reproduccion/PasoAPaso.vue'
 import { usePasos } from '../features/reproduccion/usePasos'
 import AnimatedNumber from '../shared/AnimatedNumber.vue'
 import Icon from '../shared/Icon.vue'
+import MapaSelector from '../shared/MapaSelector.vue'
 import Segmented from '../shared/Segmented.vue'
 
 const LADO_MAXIMO = 64
@@ -43,9 +44,6 @@ let ticket = 0
 const aumentos = computed(() => analisis.value?.aumentos ?? [])
 const pasos = usePasos(computed(() => aumentos.value.length), 1300)
 
-const opcionesMapa = computed(() =>
-  motor.mapas.map((m) => ({ valor: m.nombre, etiqueta: m.nombre, detalle: `${(m.vertices / 1000).toFixed(1)}k` })),
-)
 const opcionesDireccion = [
   { valor: 'horizontal' as const, etiqueta: 'Izquierda → derecha' },
   { valor: 'vertical' as const, etiqueta: 'Arriba → abajo' },
@@ -235,7 +233,7 @@ onMounted(() => calcular(true))
         <p class="pagina-sub">Cuántos NPC cruzan una zona a la vez sin chocar, y qué celdas bastan para cerrarla (flujo máximo = corte mínimo).</p>
       </div>
       <div class="lab-selectores">
-        <Segmented v-model="mapaClave" :opciones="opcionesMapa" etiqueta="Mapa" />
+        <MapaSelector v-model="mapaClave" />
         <Segmented v-model="direccion" :opciones="opcionesDireccion" etiqueta="Dirección" />
       </div>
     </header>

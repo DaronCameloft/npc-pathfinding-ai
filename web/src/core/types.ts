@@ -26,6 +26,27 @@ export interface MapaResumen {
   ancho: number
   vertices: number
   escenarios: number
+  /** 'dataset' = benchmark de Moving AI; 'importado' = subido desde la vista Dataset. */
+  origen?: 'dataset' | 'importado'
+}
+
+export interface InformeImportacion {
+  nombre: string
+  alto: number
+  ancho: number
+  vertices: number
+  aristas: number
+  componentes: number
+  escenarios: number
+  /** 'publicados' = venían en el .scen; 'generados' = óptimo calculado por Dijkstra en el motor. */
+  origen_escenarios: 'publicados' | 'generados'
+  comprobacion: {
+    algoritmo: string
+    correctos: number
+    total: number
+    casos: { indice: number; optimo: number; costo: number | null; ok: boolean; nodos_expandidos: number; tiempo_ms: number }[]
+  }
+  resumen: MapaResumen
 }
 
 export interface MapaDetalle {

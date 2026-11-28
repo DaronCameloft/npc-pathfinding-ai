@@ -15,6 +15,7 @@ import PseudocodePanel from '../features/pseudocodigo/PseudocodePanel.vue'
 import AnimatedNumber from '../shared/AnimatedNumber.vue'
 import CasoSelector from '../shared/CasoSelector.vue'
 import Icon from '../shared/Icon.vue'
+import MapaSelector from '../shared/MapaSelector.vue'
 import Segmented from '../shared/Segmented.vue'
 
 type Clave = 'astar' | 'dstar_lite'
@@ -42,9 +43,6 @@ let ticket = 0
 let reloj = 0
 
 const totalCasos = computed(() => motor.mapas.find((m) => m.nombre === mapaClave.value)?.escenarios ?? 0)
-const opcionesMapa = computed(() =>
-  motor.mapas.map((m) => ({ valor: m.nombre, etiqueta: m.nombre, detalle: `${(m.vertices / 1000).toFixed(1)}k` })),
-)
 const opcionesGuia = [
   { valor: 'dstar_lite' as const, etiqueta: 'Sigue a D* Lite' },
   { valor: 'astar' as const, etiqueta: 'Sigue a A*' },
@@ -286,7 +284,7 @@ onMounted(() => void simular())
       </div>
       <div class="lab-selectores">
         <CasoSelector v-model="caso" :total="totalCasos" />
-        <Segmented v-model="mapaClave" :opciones="opcionesMapa" etiqueta="Mapa" />
+        <MapaSelector v-model="mapaClave" />
       </div>
     </header>
 

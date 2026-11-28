@@ -18,6 +18,32 @@ Se utiliza el entorno Python existente, sin instalar paquetes. Si falta el entor
 
 Si aún no existe el ejecutable, el lanzador deja listo el motor y muestra cómo abrir el proyecto en el Editor.
 
+## Jardín de Bloques
+
+Pulsa **Mundo de bloques** en la barra superior para entrar al mapa independiente. Explora en primera persona, pica los recursos del terreno y coloca bloques para construir, abrir atajos o cerrar pasos. **Esc → Volver a Arcadia** regresa al jardín original. Las ediciones del mapa y el inventario se conservan al alternar entre ambos durante la misma ejecución.
+
+| Acción | Control |
+|---|---|
+| Caminar, mirar, saltar y correr | **WASD**, ratón, **Espacio**, **Mayús** |
+| Picar o colocar un bloque | Clic izquierdo o derecho |
+| Seleccionar uno de los seis materiales | **1–6** o rueda del ratón |
+| Equipar materiales o fabricar adoquines con piedra | **I** para abrir la mochila |
+| Ver a la cartógrafa en tercera persona o volver a primera persona | **F5** |
+| Restaurar la isla, la posición inicial, el cofre y el inventario | **Esc → Restablecer mapa → Restablecer ahora** |
+| Abrir el cofre de suministros al mirarlo de cerca | **E** |
+| Mostrar u ocultar rutas, corte y métricas | **F3** |
+| Cambiar el algoritmo del compañero con F3 activo | **F4** |
+
+La ruta restante del compañero se dibuja en **cian**. D* Lite conserva su estado al editar el terreno con la misma meta. Si la meta cambia al seguir al jugador, empieza una búsqueda hacia la nueva posición. También se puede elegir A*, Dijkstra, BFS o voraz. Los viajeros siguen en **ámbar** los caminos disjuntos de Edmonds-Karp. Prueba a colocar un bloque dentro de uno de los tres arcos y observa cómo baja el flujo. El corte mínimo se marca en **rojo**. Los guardianes recorren en **violeta** los tramos de Kruskal que conectan las postas. El cofre usa mochila 0/1 para elegir los paquetes que añade al inventario.
+
+El mapa admite rutas por debajo y por encima de un puente. Las posiciones del motor de bloques son `[x, y, z]`. Cada mob necesita suelo firme y dos bloques de espacio libre, y puede subir o bajar un bloque por paso.
+
+La edición Expedición se abre con **`unity/Start-Expedition.cmd`**. Su isla mide 48 × 40 bloques. Entre el mercado y la cantera hay dos postas nuevas. El lanzador usa el puerto 8002 para que esta compilación pueda ejecutarse junto a las anteriores.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File unity/Start-Arcadia.ps1 -Port 8002 -GamePath unity/Arcadia/Builds/ArcadiaExpedition/Arcadia.exe
+```
+
 ## Trabajar desde Unity
 
 1. En Unity Hub, agrega la carpeta **`unity/Arcadia`** y ábrela con Unity 6000.6.7f1.

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api, ErrorApi } from '../core/api'
 import { motor } from '../core/motor'
 import type { Ejecucion, Escenario, MapaDetalle, Posicion } from '../core/types'
@@ -12,11 +13,17 @@ import { usePlayback, velocidadSugerida } from '../features/reproduccion/usePlay
 import AnimatedNumber from '../shared/AnimatedNumber.vue'
 import Icon from '../shared/Icon.vue'
 import CasoSelector from '../shared/CasoSelector.vue'
+import MapaSelector from '../shared/MapaSelector.vue'
 import Segmented from '../shared/Segmented.vue'
 import { alternarPanel, ui } from '../core/ui'
 
-const mapaClave = ref('den011d')
-const caso = ref(375)
+const route = useRoute()
+/** `?mapa=<nombre>` abre un mapa concreto (lo usa la vista Dataset tras subir uno). */
+const pedido = typeof route.query.mapa === 'string' && motor.mapas.some((m) => m.nombre === route.query.mapa)
+  ? route.query.mapa
+  : ''
+const mapaClave = ref(pedido || 'den011d')
+const caso = ref(pedido ? Math.floor((motor.mapas.find((m) => m.nombre === pedido)?.escenarios ?? 1) / 2) : 375)
 const algoritmo = ref('astar')
 const escenario = ref<Escenario | null>(null)
 const detalle = shallowRef<MapaDetalle | null>(null)
@@ -38,9 +45,6 @@ const pb = usePlayback(total)
 const conteos = useConteos(traza, pb.indice)
 
 const infoAlgoritmo = computed(() => motor.algoritmos.find((a) => a.clave === algoritmo.value))
-const opcionesMapa = computed(() =>
-  motor.mapas.map((m) => ({ valor: m.nombre, etiqueta: m.nombre, detalle: `${(m.vertices / 1000).toFixed(1)}k` })),
-)
 const opcionesAlgoritmo = computed(() => motor.algoritmos.map((a) => ({ valor: a.clave, etiqueta: a.nombre.replace(/ \(.*\)/, '').replace('Voraz primero el mejor', 'Voraz') })))
 const totalCasos = computed(() => motor.mapas.find((m) => m.nombre === mapaClave.value)?.escenarios ?? 0)
 
@@ -197,7 +201,7 @@ const mensajeCarga = computed(() => (motor.estado === 'listo' ? 'Calculando en e
         <p class="pagina-sub">Un algoritmo, celda por celda, con su pseudocódigo en vivo.</p>
       </div>
       <div class="selectores">
-        <Segmented v-model="mapaClave" :opciones="opcionesMapa" etiqueta="Mapa" />
+        <MapaSelector v-model="mapaClave" />
         <Segmented v-model="algoritmo" :opciones="opcionesAlgoritmo" etiqueta="Algoritmo" />
       </div>
     </header>
