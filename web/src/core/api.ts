@@ -1,6 +1,6 @@
 import type {
   AlgoritmoInfo, AnalisisPasillo, ComplementarioInfo, Consulta, Direccion, Ejecucion, Evidencia,
-  CambioEnPaso, MapaDetalle, MapaResumen, ObjetoBotin, PaginaEscenarios, Posicion, RedPatrullaje,
+  CambioEnPaso, InformeImportacion, MapaDetalle, MapaResumen, ObjetoBotin, PaginaEscenarios, Posicion, RedPatrullaje,
   ResultadoSimulacion, SeleccionBotin,
 } from './types'
 
@@ -35,6 +35,7 @@ async function pedir<T>(ruta: string, init?: RequestInit): Promise<T> {
     }
     throw new ErrorApi(detalle, respuesta.status)
   }
+  if (respuesta.status === 204) return undefined as T
   return respuesta.json() as Promise<T>
 }
 
@@ -45,6 +46,10 @@ export const api = {
   algoritmos: () => pedir<AlgoritmoInfo[]>('/algoritmos'),
   mapas: () => pedir<MapaResumen[]>('/mapas'),
   mapa: (nombre: string) => pedir<MapaDetalle>(`/mapas/${encodeURIComponent(nombre)}`),
+  subirMapa: (cuerpo: { nombre: string; mapa: string; escenarios?: string | null }) =>
+    pedir<InformeImportacion>('/mapas', enviar(cuerpo)),
+  eliminarMapa: (nombre: string) =>
+    pedir<void>(`/mapas/${encodeURIComponent(nombre)}`, { method: 'DELETE' }),
   escenarios: (nombre: string, desde = 0, limite = 100) =>
     pedir<PaginaEscenarios>(
       `/mapas/${encodeURIComponent(nombre)}/escenarios?desde=${desde}&limite=${limite}`,

@@ -23,6 +23,13 @@ class ConsultaBase(BaseModel):
         return self
 
 
+class PeticionImportarMapa(BaseModel):
+    """Un mapa nuevo en formato Moving AI; el .scen es opcional (si falta, se generan casos)."""
+    nombre: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$')
+    mapa: str = Field(min_length=1, max_length=4_000_000, description='Texto del .map')
+    escenarios: str | None = Field(None, max_length=4_000_000, description='Texto del .map.scen')
+
+
 class PeticionBuscar(ConsultaBase):
     algoritmo: str = 'astar'
 
