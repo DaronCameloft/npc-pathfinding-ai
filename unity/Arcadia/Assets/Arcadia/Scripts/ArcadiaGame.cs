@@ -53,6 +53,8 @@ namespace Arcadia
         IEnumerator Start()
         {
             Application.targetFrameRate=60;
+            string launchApi=Environment.GetEnvironmentVariable("ARCADIA_API_URL");
+            if(!string.IsNullOrWhiteSpace(launchApi))ApiUrl=launchApi;
             for(int row=87;row<=94;row++)gate.Add(new GridCell(row,99));
             Client=gameObject.AddComponent<EngineClient>();Client.BaseUrl=ApiUrl;Client.RequestTimeoutSeconds=6;
             try
@@ -70,6 +72,12 @@ namespace Arcadia
         }
 
         public void Reconnect(){if(!connecting)StartCoroutine(Connect());}
+        internal void ResumeAfterVoxel()
+        {
+            if(connecting){connecting=false;Reconnect();}
+            if(Modes.Mode!=GardenMode.Navigation && !Modes.Failed && (!Modes.Ready || Modes.Walking))
+                Modes.Reload();
+        }
         IEnumerator Connect()
         {
             connecting=true;int generation=++reconnectGeneration;Connection="CONECTANDO";Changed?.Invoke();

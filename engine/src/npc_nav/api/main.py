@@ -17,6 +17,7 @@ from .. import __version__
 from .rutas import router
 from .rutas_complementarios import router as router_complementarios
 from .rutas_navegacion import router as router_navegacion
+from .rutas_voxeles import router as router_voxeles
 
 ORIGENES_LOCALES = ['http://localhost:5173']
 
@@ -36,6 +37,7 @@ app.add_middleware(CORSMiddleware, allow_origins=origenes_permitidos(),
 app.include_router(router)
 app.include_router(router_navegacion)
 app.include_router(router_complementarios)
+app.include_router(router_voxeles)
 
 
 @app.exception_handler(ValueError)
