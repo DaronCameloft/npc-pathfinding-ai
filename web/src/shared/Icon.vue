@@ -38,6 +38,8 @@ const trazos: Record<string, string[]> = {
   mochila: ['M7 8h10a2 2 0 0 1 2 2v9H5v-9a2 2 0 0 1 2-2Z', 'M9 8V6a3 3 0 0 1 6 0v2', 'M9 13h6'],
   zoom_mas: ['M12 5v14', 'M5 12h14'],
   zoom_menos: ['M5 12h14'],
+  subir: ['M12 16V4', 'm7 9 5-5 5 5', 'M5 15v5h14v-5'],
+  capas: ['m12 4 9 5-9 5-9-5 9-5Z', 'm3 14 9 5 9-5'],
   ajustar: ['M4 9V4h5', 'M20 9V4h-5', 'M4 15v5h5', 'M20 15v5h-5'],
 }
 

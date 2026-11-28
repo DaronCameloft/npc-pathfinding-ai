@@ -19,6 +19,7 @@ const laboratorio: Enlace[] = [
   { ruta: '/comparar', etiqueta: 'Comparar', icono: 'comparar' },
   { ruta: '/simulacion', etiqueta: 'Simulación', icono: 'simulacion' },
   { ruta: '/resultados', etiqueta: 'Resultados', icono: 'resultados' },
+  { ruta: '/dataset', etiqueta: 'Dataset', icono: 'capas' },
 ]
 const grafos: Enlace[] = [
   { ruta: '/patrullaje', etiqueta: 'Patrullaje', icono: 'red' },
