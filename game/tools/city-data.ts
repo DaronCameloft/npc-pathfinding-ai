@@ -4,9 +4,18 @@ import type { Element, Coordinate } from './fetch-osm.ts'
 
 export const cityDir = new URL('../public/city/', import.meta.url)
 export const navDir = new URL('../public/nav/', import.meta.url)
-export interface Road { points: Point[]; kind: string; drive: boolean; width: number; sidewalk: number; oneWay: boolean }
-export interface Building { ring: Point[]; holes: Point[][]; height: number; style: number; id: number }
-export interface City { roads: Road[]; buildings: Building[]; parks: Point[][]; cliffs: Point[][]; coast: Point[][]; trees: Point[]; furniture: Point[]; signals: Point[] }
+export interface Road { points: Point[]; kind: string; drive: boolean; width: number; sidewalk: number; oneWay: boolean; lanes: number; name?: string; id: number }
+/** Facade families used by the runtime shader (see src/render/facade.ts). */
+export const KIND = { house: 0, apartments: 1, tower: 2, office: 3, commercial: 4, civic: 5, canopy: 6, old: 7 } as const
+export interface Building {
+  ring: Point[]; holes: Point[][]; height: number; base: number; floors: number; style: number; id: number
+  kind: number; shop: boolean; name?: string; estimated: boolean
+}
+export interface City {
+  roads: Road[]; buildings: Building[]; parks: Point[][]; cliffs: Point[][]; coast: Point[][]
+  trees: Point[]; palms: Point[]; furniture: Point[]; lamps: Point[]; signals: Point[]; crossings: Point[]
+  beaches: Point[][]; pitches: Point[][]
+}
 
 export const inside = ([x,z]: Point, pad = 0) => x >= GRID.west-pad && x <= GRID.west+GRID.width*2+pad && z >= GRID.north-pad && z <= GRID.north+GRID.height*2+pad
 const same = (a: Point,b: Point) => a[0] === b[0] && a[1] === b[1]
@@ -64,36 +73,115 @@ export function cliffAt(x:number, cliffs:Point[][]) {
   return z
 }
 
+/** Deterministic value in [0,1) per OSM id and salt. */
+export function hash(id:number, salt=0) {
+  let h = (id ^ (salt * 0x9e3779b1)) >>> 0
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
+const number = (value?: string) => {
+  const n = parseFloat((value ?? '').replace(',', '.'))
+  return Number.isFinite(n) ? n : undefined
+}
+const area = (ring: Point[]) => Math.abs(ring.reduce((s,[x,z],i)=>{const [u,v]=ring[(i+1)%ring.length];return s+x*v-u*z},0))/2
+const centroid = (ring: Point[]): Point => [ring.reduce((s,p)=>s+p[0],0)/ring.length, ring.reduce((s,p)=>s+p[1],0)/ring.length]
+
+/** A coarse spatial hash for "how far is the nearest segment" queries during the build. */
+class Segments {
+  private cells = new Map<string,[Point,Point][]>()
+  constructor(private size = 40) {}
+  add(a:Point,b:Point){
+    const steps=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/this.size))
+    const keys=new Set<string>()
+    for(let i=0;i<=steps;i++){const t=i/steps;keys.add(Math.floor((a[0]+(b[0]-a[0])*t)/this.size)+','+Math.floor((a[1]+(b[1]-a[1])*t)/this.size))}
+    for(const k of keys){let l=this.cells.get(k);if(!l)this.cells.set(k,l=[]);l.push([a,b])}
+  }
+  distance(p:Point, reach:number){
+    let best=Infinity
+    const r=Math.ceil(reach/this.size),cx=Math.floor(p[0]/this.size),cz=Math.floor(p[1]/this.size)
+    for(let i=-r;i<=r;i++)for(let j=-r;j<=r;j++)for(const [a,b] of this.cells.get((cx+i)+','+(cz+j))??[])best=Math.min(best,nearestDistance(p,a,b))
+    return best
+  }
+}
+
+/**
+ * Height model. OSM tags win (11 % of Miraflores). Otherwise the floor count is estimated from
+ * the GHSL 2018 average net building height of the 100 m cell (JRC, CC BY 4.0), the footprint,
+ * the building type and the district's known pattern: towers face the Malecón and the main avenues.
+ */
+function estimateFloors(id:number, tags:Record<string,string>, footprint:number, ghsl:number, avenue:number, cliff:number) {
+  const r = hash(id,1), r2 = hash(id,2)
+  if (tags.building==='house' || tags.building==='detached' || tags.building==='terrace') return 1 + Math.round(r*1.4 + .4)
+  if (footprint < 45) return 1 + Math.round(r*1.2)
+  let expected = Math.max(1.6, ghsl*1.55/2.85)
+  if (avenue < 28) expected *= 1.35
+  const malecon = cliff < 170
+  if (malecon) expected *= 1.6
+  let floors = expected * (.55 + r*.9)
+  const towerChance = (footprint > 320 ? .22 : footprint > 180 ? .08 : 0) * (malecon ? 2.3 : avenue < 28 ? 1.5 : .45)
+  if (r2 < towerChance) floors = (malecon ? 14 : 10) + hash(id,3) * (malecon ? 16 : 9)
+  if (footprint < 120) floors = Math.min(floors, 5)
+  return Math.max(1, Math.min(32, Math.round(floors)))
+}
+
+function kindOf(tags:Record<string,string>, floors:number) {
+  const b = tags.building ?? 'yes'
+  if (b==='roof' || b==='carport') return KIND.canopy
+  if (['church','cathedral','chapel','public','civic','government','school','university','hospital','museum'].includes(b) || tags.amenity==='place_of_worship') return KIND.civic
+  if (b==='office' || tags.office) return KIND.office
+  if (['commercial','retail','supermarket','hotel','mall'].includes(b)) return floors >= 9 ? KIND.office : KIND.commercial
+  if (b==='house' || b==='detached' || floors <= 2) return KIND.house
+  if (floors >= 11) return KIND.tower
+  return KIND.apartments
+}
+
 export async function readCity():Promise<City> {
   const snapshot = JSON.parse(await readFile(new URL('../data/miraflores.osm.json',import.meta.url),'utf8')) as { elements: Element[] }
-  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], furniture:[], signals:[] }
+  const ghsl = JSON.parse(await readFile(new URL('../data/ghsl-heights.json',import.meta.url),'utf8').catch(()=>'{}')) as Record<string,number>
+  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[] }
   const included = new Set<number>()
   for(const el of snapshot.elements) if(el.type==='relation' && el.tags?.building) {
     for(const m of el.members||[]) if(m.role==='outer') included.add(m.ref)
   }
   const vehicle = new Set(['motorway','motorway_link','trunk','trunk_link','primary','primary_link','secondary','secondary_link','tertiary','tertiary_link','residential','unclassified','service','living_street','road'])
+  const shopNodes: Point[] = []
+  const pending: { el: Element, ring: Point[], holes: Point[][] }[] = []
   for (const el of snapshot.elements) {
     const t = el.tags||{}
     if (el.type==='node' && el.lat!==undefined && el.lon!==undefined) {
       const p = coordinates([{lat:el.lat,lon:el.lon}])[0]
       if(!inside(p)) continue
-      if(t.natural==='tree') city.trees.push(p)
+      if(t.natural==='tree') (/palm/i.test(t.leaf_type ?? '') || hash(el.id,7) < .16 ? city.palms : city.trees).push(p)
       if(t.highway==='traffic_signals') city.signals.push(p)
-      if(t.amenity==='bench' || t.highway==='street_lamp') city.furniture.push(p)
+      if(t.highway==='crossing' || t.crossing) city.crossings.push(p)
+      if(t.highway==='street_lamp') city.lamps.push(p)
+      if(t.amenity==='bench') city.furniture.push(p)
+      if(t.shop || ['restaurant','cafe','bar','fast_food','bank','pharmacy','ice_cream','pub'].includes(t.amenity)) shopNodes.push(p)
       continue
     }
     const line = coordinates(el.geometry)
     if(t.natural==='cliff' || t.natural==='coastline'){
       if(line.length>=2) (t.natural==='cliff'?city.cliffs:city.coast).push(line)
     }
+    if(t.natural==='tree_row' && line.length>=2){
+      for(let i=1;i<line.length;i++){
+        const [ax,az]=line[i-1],[bx,bz]=line[i],len=Math.hypot(bx-ax,bz-az)
+        for(let s=0;s<len;s+=9){const p:Point=[ax+(bx-ax)*s/len,az+(bz-az)*s/len];if(inside(p))city.trees.push(p)}
+      }
+    }
     if(line.length>=2 && t.highway && t.area!=='yes' && !['proposed','construction','corridor','elevator','platform'].includes(t.highway) && t.tunnel!=='yes' && line.some(p=>inside(p,80))) {
       const drive = vehicle.has(t.highway) && t.motor_vehicle!=='no' && t.access!=='private'
       const lanes = parseFloat(t.lanes) || (/^motorway|^trunk|^primary|^secondary/.test(t.highway)? 3 : t.oneway==='yes' || t.highway==='service'?1:2)
       const width=Math.max(1.6,Math.min(28,parseFloat(t.width)|| (drive?lanes*3.1+0.6 : t.highway==='pedestrian'?5:2.4)))
-      city.roads.push({ points:line,kind:t.highway,drive,width:Math.round(width*10)/10,sidewalk:drive?(width>8?3.2:2.2):0,oneWay:t.oneway==='yes' || t.junction==='roundabout' })
+      city.roads.push({ points:line,kind:t.highway,drive,width:Math.round(width*10)/10,sidewalk:drive?(width>8?3.2:2.2):0,
+        oneWay:t.oneway==='yes' || t.junction==='roundabout', lanes:Math.max(1,Math.round(lanes)), name:t.name, id:el.id })
     }
-    const park = t.leisure==='park' || t.leisure==='garden' || t.landuse==='grass' || t.landuse==='village_green'
-    if(!park && !t.building) continue
+    const park = t.leisure==='park' || t.leisure==='garden' || t.landuse==='grass' || t.landuse==='village_green' || t.natural==='grassland'
+    const beach = t.natural==='beach' || t.natural==='sand'
+    const pitch = t.leisure==='pitch' || t.leisure==='playground'
+    if(!park && !t.building && !beach && !pitch) continue
     if(t.building && el.type==='way' && included.has(el.id)) continue
     const parts=el.members?.filter(m=>m.type==='way')||[]
     const outer=rings(parts.length?parts.filter(m=>m.role!=='inner').map(m=>coordinates(m.geometry)):[line])
@@ -101,13 +189,49 @@ export async function readCity():Promise<City> {
     for (const ring of outer) {
       if(!ring.some(p=>inside(p,64))) continue
       if(park) city.parks.push(ring)
+      if(beach) city.beaches.push(ring)
+      if(pitch && !t.building) city.pitches.push(ring)
       if(!t.building) continue
+      if(t.layer && Number(t.layer) < 0) continue
       // Dedicated architectural models occupy these OSM footprints in the game.
       if([POI.iglesia,POI.huaca,POI.centro].some(p=>pointInRing(p,ring))) continue
-      const floors= 3 + el.id % 6
-      const height=Math.min(135,Math.max(2.6,parseFloat(t.height)||3.1*(parseFloat(t['building:levels'])||floors)))
-      city.buildings.push({ring,holes:inner.filter(h=>pointInRing(h[0],ring)),height:Math.round(height*10)/10,style:el.id%8,id:el.id})
+      pending.push({ el, ring, holes: inner.filter(h=>pointInRing(h[0],ring)) })
     }
+  }
+
+  // Context for the height model and shopfronts.
+  const avenues = new Segments(), streets = new Segments(), cliffs = new Segments(80), shops = new Segments(30)
+  for(const r of city.roads) for(let i=1;i<r.points.length;i++){
+    if(/^(trunk|primary|secondary)/.test(r.kind)) avenues.add(r.points[i-1],r.points[i])
+    if(r.drive) streets.add(r.points[i-1],r.points[i])
+  }
+  for(const line of [...city.cliffs, ...city.coast]) for(let i=1;i<line.length;i++) cliffs.add(line[i-1],line[i])
+  for(const p of shopNodes) shops.add(p,p)
+  for(const { el, ring, holes } of pending){
+    const t = el.tags ?? {}
+    const footprint = area(ring), c = centroid(ring)
+    // Below the cliff (Costa Verde) the game ground is 72 m lower; those few kiosks are left out.
+    if (c[1] > cliffAt(c[0], city.cliffs) + 12) continue
+    const avenue = avenues.distance(c, 60), cliff = cliffs.distance(c, 260)
+    const levels = number(t['building:levels'])
+    const tagged = number(t.height)
+    const roofOnly = t.building==='roof' || t.building==='carport'
+    let floors: number, height: number, estimated = false
+    if (tagged) { height = tagged; floors = Math.max(1, Math.round(levels ?? tagged / 2.9)) }
+    else if (levels) { floors = Math.max(1, Math.round(levels)); height = floors * 2.85 + 1.0 }
+    else {
+      floors = estimateFloors(el.id, t, footprint, ghsl[el.id] ?? 8, avenue, cliff)
+      height = floors * 2.85 + 1.0 + (floors > 2 ? .6 : 0); estimated = true
+    }
+    if (roofOnly) { floors = 1; height = Math.max(3.4, Math.min(height, 6)) }
+    height = Math.min(135, Math.max(2.8, height))
+    const kind = kindOf(t, floors)
+    const frontage = streets.distance(c, Math.sqrt(footprint) + 25)
+    const shop = kind !== KIND.canopy && kind !== KIND.civic && (Boolean(t.shop) || kind===KIND.commercial ||
+      shops.distance(c, Math.sqrt(footprint)/2 + 12) < Math.sqrt(footprint)/2 + 10 ||
+      (avenue < 30 && frontage < Math.sqrt(footprint) + 8 && hash(el.id,4) < .75))
+    city.buildings.push({ ring, holes, height:Math.round(height*10)/10, base: roofOnly ? Math.max(2.6, height-.7) : 0,
+      floors, style:Math.floor(hash(el.id,5)*8), id:el.id, kind, shop, name:t.name, estimated })
   }
   return city
 }

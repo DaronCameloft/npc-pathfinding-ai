@@ -1,98 +1,140 @@
-import { ACESFilmicToneMapping, AmbientLight, Color, DirectionalLight, FogExp2, HemisphereLight, PMREMGenerator, PerspectiveCamera, PointLight, Scene, Vector3, WebGPURenderer } from 'three/webgpu'
+import { AgXToneMapping, Color, DirectionalLight, FogExp2, HemisphereLight, PMREMGenerator, PerspectiveCamera, PointLight, Scene, Vector3, WebGPURenderer } from 'three/webgpu'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
-import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { loadCityIndex } from '../world/city-index'
 import { buildTerrain } from '../world/streets'
 import { buildLandmarks } from '../world/landmarks'
+import { buildVegetation } from '../world/vegetation'
 import { streamBuildings } from './chunks'
 import { dressAsphalt } from './asphalt'
 import type { cityPostFX } from './postfx'
 
 export type Quality='Bajo'|'Medio'|'Alto'|'Ultra'
-const profiles={Bajo:[.78,120],Medio:[1,160],Alto:[1.35,235],Ultra:[1.7,310]} as const
+/** [pixel ratio cap, detailed-building radius, shadow map size, cascades]. */
+const profiles={Bajo:[.75,140,0,0],Medio:[1,190,1024,2],Alto:[1.25,260,2048,2],Ultra:[1.6,340,2048,3]} as const
+
+const latitude=-12.12*Math.PI/180
+// Late November: the sun crosses 9° south of the zenith at noon and sets around 18:25.
+const declination=-21.3*Math.PI/180
+
+/** Sun direction in world space (x east, y up, z south) for a local solar hour. */
+export function sunDirection(hour:number,out:Vector3){
+  const h=(hour-12)*Math.PI/12
+  const east=-Math.cos(declination)*Math.sin(h)
+  const north=Math.sin(declination)*Math.cos(latitude)-Math.cos(declination)*Math.cos(h)*Math.sin(latitude)
+  const up=Math.sin(declination)*Math.sin(latitude)+Math.cos(declination)*Math.cos(h)*Math.cos(latitude)
+  return out.set(east,up,-north).normalize()
+}
+const smooth=(a:number,b:number,x:number)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}
+/** Lima's coastal stratus: grey mornings, brighter afternoons, the deck closes again at dusk. */
+export function cloudiness(hour:number){return .82-.42*smooth(10.5,14.5,hour)+.3*smooth(16.5,19.5,hour)}
+
 export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='Alto') {
   const renderer=new WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance'})
   const [,index]=await Promise.all([renderer.init(),loadCityIndex()])
-  renderer.toneMapping=ACESFilmicToneMapping
-  const scene=new Scene(),camera=new PerspectiveCamera(60,1,.22,5500)
+  renderer.toneMapping=AgXToneMapping
+  renderer.toneMappingExposure=1
+  const scene=new Scene(),camera=new PerspectiveCamera(58,1,.22,5500)
   camera.position.set(-33,14,28);camera.lookAt(40,4,0)
-  scene.background=new Color('#c7bbaa')
-  const fog=new FogExp2('#cebda9',.0018)
+  scene.background=new Color('#c7c9c6')
+  const fog=new FogExp2('#c9cbc8',.0021)
   scene.fog=fog
   const sky=new SkyMesh()
-  sky.scale.setScalar(4900);sky.turbidity.value=6;sky.rayleigh.value=.62
-  sky.mieCoefficient.value=.009;sky.cloudCoverage.value=.68
-  sky.cloudDensity.value=.53;sky.cloudSpeed.value=.000001;sky.showSunDisc.value=0
-  const sun=new DirectionalLight('#fff0cd',2.7),hemi=new HemisphereLight('#d9e4df','#9c8873',1.25)
-  const fill=new AmbientLight('#c0cbd4',.26)
-  sun.shadow.mapSize.set(1024,1024);sun.shadow.normalBias=.12
-  sun.shadow.bias=-.00022
-  const csm=new CSMShadowNode(sun,{cascades:2,maxFar:130,mode:'practical'})
-  sun.shadow.shadowNode=csm
-  scene.add(sky,sun,sun.target,hemi,fill)
+  sky.scale.setScalar(4900);sky.turbidity.value=8;sky.rayleigh.value=.5
+  sky.mieCoefficient.value=.012;sky.mieDirectionalG.value=.82
+  sky.cloudSpeed.value=.000004;sky.showSunDisc.value=0
+  const sun=new DirectionalLight('#fff3dc',3),hemi=new HemisphereLight('#c9d3d8','#8c8170',.35)
+  sun.shadow.normalBias=.08;sun.shadow.bias=-.0002
+  scene.add(sky,sun,sun.target,hemi)
   const terrain=buildTerrain(index),landmarks=buildLandmarks(index,terrain.edge),buildings=streamBuildings(index)
-  scene.add(terrain.group,landmarks.group,buildings.group)
-  const lights=Array.from({length:4},(_,i)=>new PointLight(i%2?'#ffcb8f':'#ffe2b1',0,19,2))
+  const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY)
+  scene.add(terrain.group,landmarks.group,buildings.group,vegetation)
+  const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)
   let effects:ReturnType<typeof cityPostFX>|undefined, drizzle=false
-  function setDrizzle(on:boolean){drizzle=on;asphalt.drizzle(on)}
+  function setDrizzle(on:boolean){drizzle=on;asphalt.drizzle(on);terrain.wet(on)}
   let disposed=false,env:ReturnType<PMREMGenerator['fromEquirectangular']>|undefined
   new HDRLoader().load('/textures/coastal-sky.hdr',hdr=>{
     if(disposed){hdr.dispose();return}
     const pmrem=new PMREMGenerator(renderer)
     env=pmrem.fromEquirectangular(hdr);scene.environment=env.texture;hdr.dispose();pmrem.dispose()
   })
-  let hour=17.3,chunkTick=1
-  const dayFog=new Color('#cad1ce'),duskFog=new Color('#deb99b'),nightFog=new Color('#293949')
-  const direction=new Vector3()
+  let hour=10.5,chunkTick=1,timeScale=1/30
+  const clear=new Color('#c6d3d9'),grey=new Color('#c4c6c3'),dusk=new Color('#d7b293'),nightFog=new Color('#1a222c')
+  const direction=new Vector3(),focus=new Vector3(),tmp=new Color()
   function resize() {
     const width=canvas.clientWidth||window.innerWidth,height=canvas.clientHeight||window.innerHeight
     renderer.setSize(width,height,false);camera.aspect=width/Math.max(1,height);camera.updateProjectionMatrix()
   }
   const observer=new ResizeObserver(resize);observer.observe(canvas)
+  function shadows(q:Quality){
+    const [, , size]=profiles[q]
+    renderer.shadowMap.enabled=size>0;sun.castShadow=size>0
+    if(!size)return
+    sun.shadow.mapSize.set(size,size)
+    sun.shadow.map?.dispose();sun.shadow.map=null
+    // One map that follows the camera: ±span metres around the view focus.
+    const span=q==='Ultra'?120:q==='Alto'?90:70, cam=sun.shadow.camera
+    cam.left=-span;cam.right=span;cam.top=span;cam.bottom=-span;cam.near=1;cam.far=520;cam.updateProjectionMatrix()
+  }
   function setQuality(q:Quality){
     quality=q
     effects?.dispose();effects=undefined
     asphalt.resolution(q==='Ultra')
-    if(q==='Alto'||q==='Ultra') {
+    if(q!=='Bajo') {
       void import('./postfx').then(({cityPostFX})=>{
-        if(!disposed && quality===q && !effects)effects=cityPostFX(renderer,scene,camera,q==='Ultra')
+        if(!disposed && quality===q && !effects)effects=cityPostFX(renderer,scene,camera,q)
       }).catch(e=>console.warn('No se pudo preparar el posproceso',e))
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,profiles[q][0]))
-    renderer.shadowMap.enabled=q==='Alto'||q==='Ultra';sun.castShadow=renderer.shadowMap.enabled
+    shadows(q)
     resize();chunkTick=1
   }
   function setHour(value:number){hour=((value%24)+24)%24;chunkTick=1}
   setQuality(quality)
   function render(dt:number) {
     if(disposed)return
-    hour=(hour+Math.max(0,dt)/30)%24;chunkTick+=dt
-    const angle=(hour-6)*Math.PI/12,sine=Math.sin(angle)
-    const daylight=Math.max(0,Math.min(1,(sine+.14)*2.8)),night=1-daylight
-    const dusk=(1-Math.min(1,Math.abs(sine)*2.1))*daylight
-    direction.set(Math.cos(angle),sine,-.36).normalize()
-    sky.position.copy(camera.position);sky.sunPosition.value.copy(direction);sky.visible=daylight>.03
-    sun.position.copy(camera.position).addScaledVector(direction,110);sun.target.position.copy(camera.position)
-    sun.intensity=.03+2.45*Math.max(0,sine);sun.color.setRGB(1,.94-.17*dusk,.79-.22*dusk)
-    hemi.intensity=.65+daylight*.95;hemi.color.setRGB(.46+.33*daylight,.60+.26*daylight,.80+.09*daylight)
-    scene.environmentIntensity=.12+daylight*.66
-    fog.color.copy(dayFog).lerp(duskFog,dusk).lerp(nightFog,night)
-    fog.density=.00145+.0006*night+(drizzle?.001:0)+.00085*Math.max(0,1-Math.abs(terrain.edge(camera.position.x)-camera.position.z)/350)
+    hour=(hour+Math.max(0,dt)*timeScale)%24;chunkTick+=dt
+    sunDirection(hour,direction)
+    const up=direction.y
+    const daylight=smooth(-.1,.16,up), night=1-daylight
+    const golden=daylight*(1-smooth(.05,.32,up))
+    const cloud=Math.min(1,cloudiness(hour)+(drizzle?.35:0))
+    sky.position.copy(camera.position);sky.sunPosition.value.copy(direction);sky.visible=daylight>.02
+    sky.cloudCoverage.value=.35+.6*cloud;sky.cloudDensity.value=.35+.5*cloud
+    sky.turbidity.value=6+6*cloud;sky.rayleigh.value=.9-.6*cloud
+    // Sun below the horizon still lights the stratus deck from beneath at dusk.
+    const lightDir=up<.06?direction.clone().setY(.06).normalize():direction
+    // Focus the shadow box slightly ahead of the camera, snapped to texels to avoid swimming.
+    focus.set(0,0,-1).applyQuaternion(camera.quaternion).setY(0).normalize().multiplyScalar(35).add(camera.position).setY(0)
+    const texel=sun.shadow.camera.right*2/Math.max(1,sun.shadow.mapSize.x)
+    focus.x=Math.round(focus.x/texel)*texel;focus.z=Math.round(focus.z/texel)*texel
+    sun.position.copy(focus).addScaledVector(lightDir,260);sun.target.position.copy(focus);sun.target.updateMatrixWorld()
+    sun.intensity=4.6*smooth(-.02,.25,up)*(1-.7*cloud)
+    sun.color.setRGB(1,.95-.25*golden,.86-.42*golden)
+    sun.shadow.intensity=1-.6*cloud
+    hemi.intensity=(.08+.22*daylight)*(1+.8*cloud*daylight)
+    hemi.color.setRGB(.55+.25*daylight,.62+.22*daylight,.78+.08*daylight)
+    scene.environmentIntensity=.02+daylight*(.2+.32*cloud)
+    tmp.copy(clear).lerp(grey,cloud).lerp(dusk,golden*(1-.5*cloud)).lerp(nightFog,night)
+    fog.color.copy(tmp)
+    fog.density=.0019+.0008*cloud+.0006*night+(drizzle?.0016:0)+.0009*Math.max(0,1-Math.abs(terrain.edge(camera.position.x)-camera.position.z)/350)
     ;(scene.background as Color).copy(fog.color)
+    renderer.toneMappingExposure=.95+.12*night-.1*(1-cloud)*daylight
     landmarks.update(dt,camera.position,night)
+    terrain.update(night)
     if(chunkTick>.26){
       chunkTick=0;buildings.update(camera.position,profiles[quality][1],night)
-      const near=landmarks.lamps.map(p=>({p,d:(p[0]-camera.position.x)**2+(p[1]-camera.position.z)**2})).sort((a,b)=>a.d-b.d)
-      lights.forEach((l,i)=>{l.visible=night>.02&&quality!=='Bajo'&&Boolean(near[i])&&near[i].d<4000
-        if(l.visible){l.position.set(near[i].p[0],4.38,near[i].p[1]);l.intensity=night*67}})
+      const near=terrain.lamps.map(p=>({p,d:(p[0]-camera.position.x)**2+(p[1]-camera.position.z)**2})).sort((a,b)=>a.d-b.d)
+      lights.forEach((l,i)=>{l.visible=night>.05&&quality!=='Bajo'&&Boolean(near[i])&&near[i].d<5000
+        if(l.visible){l.position.set(near[i].p[0],6.6,near[i].p[1]);l.intensity=night*90}})
     }
     if(effects)effects.render()
     else renderer.render(scene,camera)
   }
-  return {scene,camera,index,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,dispose:()=>{
+  return {scene,camera,index,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
+    setTimeScale:(s:number)=>{timeScale=s},sun:direction,dispose:()=>{
     disposed=true;observer.disconnect();buildings.dispose();env?.dispose();asphalt.dispose();effects?.dispose();renderer.dispose()
   }}
 }

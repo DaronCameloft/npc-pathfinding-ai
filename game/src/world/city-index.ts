@@ -1,10 +1,15 @@
-import type { Point } from './geography'
+﻿import type { Point } from './geography'
 
 export interface Street {
   points: Point[]
   width: number
   kind: string
   drive: boolean
+  sidewalk: number
+  oneWay: boolean
+  lanes: number
+  name?: string
+  id?: number
 }
 export interface CityIndex {
   roads: Street[]
@@ -13,8 +18,13 @@ export interface CityIndex {
   cliffs: Point[][]
   coast: Point[][]
   trees: Point[]
+  palms: Point[]
   furniture: Point[]
+  lamps: Point[]
   signals: Point[]
+  crossings: Point[]
+  beaches: Point[][]
+  pitches: Point[][]
 }
 export async function loadCityIndex(): Promise<CityIndex> {
   const response = await fetch('/city/index.json')

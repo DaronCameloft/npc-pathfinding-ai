@@ -1,0 +1,109 @@
+import { AdditiveBlending, DoubleSide, MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
+import {
+  abs, attribute, float, fract, length, max, mix, mx_noise_float, normalWorld, positionWorld,
+  smoothstep, step, time, uniform, uv, vec2, vec3, vec4, dot, sin,
+} from 'three/tsl'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+const night: N = uniform(0), wet: N = uniform(0)
+const p: N = positionWorld
+const n2 = (scale: number, salt = 0): N => mx_noise_float(vec3(p.x.mul(scale), p.z.mul(scale), salt)).mul(.5).add(.5)
+const fbm = (scale: number, salt = 0): N => n2(scale, salt).mul(.55).add(n2(scale * 2.7, salt + 3).mul(.3)).add(n2(scale * 8.1, salt + 7).mul(.15))
+const hash = (q: N): N => fract(sin(dot(q, vec2(127.1, 311.7))).mul(43758.5453))
+
+function standard(color: N, roughness: N, extra: Partial<MeshStandardNodeMaterial> = {}) {
+  const m = new MeshStandardNodeMaterial({ side: DoubleSide, ...extra })
+  m.colorNode = vec4(color, 1)
+  m.roughnessNode = roughness
+  return m
+}
+
+/** Concrete sidewalk slabs (~1 m joints) with stains; darker and glossier when the garúa falls. */
+export function sidewalkMaterial() {
+  const tile = vec2(p.x, p.z).div(1.05)
+  const joint = step(fract(tile.x), .025).max(step(fract(tile.y), .025))
+  const slab = hash(tile.floor()).mul(.08)
+  const base = mix(vec3(.36, .35, .33), vec3(.46, .45, .42), fbm(.35)).sub(slab)
+  const stains = smoothstep(.62, .8, fbm(.12, 4)).mul(.12)
+  const c = base.sub(stains).mul(float(1).sub(joint.mul(.25))).mul(float(1).sub(wet.mul(.28)))
+  const m = standard(c, mix(float(.88), float(.35), wet), { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  return m
+}
+/** Open paving and bare ground between buildings. */
+export function groundMaterial() {
+  const c = mix(vec3(.3, .28, .25), vec3(.38, .36, .32), fbm(.08, 2)).mul(float(1).sub(wet.mul(.25)))
+  return standard(c, float(.95))
+}
+/** Irrigated park lawn with patches, as in Kennedy or the Malecón strips. */
+export function turfMaterial() {
+  const patch = fbm(.045, 5).mul(.6).add(fbm(.21, 6).mul(.4)), fine = n2(1.7, 9)
+  const lush = vec3(.11, .19, .06), dry = vec3(.27, .27, .13), deep = vec3(.07, .14, .04)
+  const c = mix(mix(lush, deep, fine.mul(.6)), dry, smoothstep(.5, .8, patch)).mul(float(1).sub(wet.mul(.15)))
+  return standard(c, float(.97), { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+}
+export function curbMaterial() {
+  const c = mix(vec3(.46, .45, .43), vec3(.56, .55, .52), n2(.8, 11))
+  return standard(c, float(.8), { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
+}
+/** Road paint: white or yellow, worn by tyres. */
+export function paintMaterial(yellow: boolean) {
+  const wear = smoothstep(.35, .75, fbm(.9, yellow ? 13 : 17))
+  const c = mix(yellow ? vec3(.86, .66, .16) : vec3(.86, .86, .83), vec3(.33, .33, .33), wear.mul(.5))
+  return standard(c, float(.6), { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+}
+/** Lima's cliff: grey-brown gravel conglomerate with strata and planted patches. */
+export function cliffMaterial() {
+  const strata = sin(p.y.mul(1.7).add(fbm(.05, 21).mul(6))).mul(.5).add(.5)
+  const gravel = n2(2.2, 23)
+  const rock = mix(vec3(.2, .17, .13), vec3(.33, .28, .22), strata.mul(.6).add(gravel.mul(.4)))
+  const green = smoothstep(.62, .72, fbm(.03, 25)).mul(smoothstep(.6, .3, abs(normalWorld.y.sub(.55))))
+  const c = mix(rock, vec3(.2, .27, .12), green.mul(.85))
+  return standard(c, float(.97))
+}
+/** Pebble beach ("canto rodado") typical of the Costa Verde. */
+export function beachMaterial() {
+  const cells = vec2(p.x, p.z).mul(3.2)
+  const stone = hash(cells.floor())
+  const round = length(fract(cells).sub(.5))
+  const pebble = mix(vec3(.36, .35, .33), vec3(.58, .56, .52), stone).mul(smoothstep(.62, .3, round).mul(.25).add(.75))
+  return standard(mix(pebble, vec3(.5, .46, .38), fbm(.05, 27).mul(.5)), float(.9))
+}
+/** Pacific: animated normal ripples, shoreline foam from the `_shore` distance attribute. */
+export function seaMaterial() {
+  const m = new MeshStandardNodeMaterial({ side: DoubleSide })
+  const shore: N = attribute('_shore', 'float')
+  const t: N = time
+  const w1 = mx_noise_float(vec3(p.x.mul(.045), p.z.mul(.06).sub(t.mul(.05)), t.mul(.07)))
+  const w2 = mx_noise_float(vec3(p.x.mul(.21).add(t.mul(.03)), p.z.mul(.17), t.mul(.15)))
+  const nx = w1.mul(.12).add(w2.mul(.06)), nz = mx_noise_float(vec3(p.z.mul(.05), p.x.mul(.05), t.mul(.06))).mul(.12)
+  m.normalNode = vec3(nx, 1, nz).normalize()
+  const breaker = sin(shore.mul(.16).sub(t.mul(.9)).add(n2(.02, 31).mul(6))).mul(.5).add(.5)
+  const foam = smoothstep(.75, 1, breaker).mul(smoothstep(70, 8, shore)).add(smoothstep(6, 0, shore))
+    .mul(n2(.35, 33).mul(.6).add(.5)).min(1)
+  const deep = vec3(.04, .12, .14), near = vec3(.12, .25, .24)
+  const water = mix(near, deep, smoothstep(10, 220, shore))
+  m.colorNode = vec4(mix(water, vec3(.86, .88, .86), foam), 1)
+  m.roughnessNode = mix(float(.06), float(.7), foam)
+  m.metalnessNode = float(0)
+  return m
+}
+/** Glow pools under street lamps at night (instanced quads, additive). */
+export function lampPoolMaterial() {
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, fog: false })
+  const r = length(uv().sub(.5)).mul(2)
+  const falloff = max(float(0), float(1).sub(r)).pow(2.2)
+  m.colorNode = vec4(vec3(1, .74, .45).mul(falloff).mul(night).mul(.55), 1)
+  m.polygonOffset = true; m.polygonOffsetFactor = -6; m.polygonOffsetUnits = -6
+  return m
+}
+/** Emissive heads of lamps, brighter at night. */
+export function lampHeadMaterial() {
+  const m = new MeshStandardNodeMaterial({ roughness: .4 })
+  m.colorNode = vec4(.85, .84, .8, 1)
+  m.emissiveNode = vec3(1, .82, .6).mul(night.mul(3).add(.02))
+  return m
+}
+
+export const surfaceNight = night
+export const surfaceWet = wet

@@ -1,100 +1,268 @@
 import earcut from 'earcut'
-import { DoubleSide, Group, MeshStandardMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
-import { Surface } from './geometry'
+import { BoxGeometry, CylinderGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PlaneGeometry, BufferGeometry, DoubleSide } from 'three/webgpu'
+import { StreetShapes, Surface } from './geometry'
 import { POI, type Point } from './geography'
-import type { CityIndex } from './city-index'
+import type { CityIndex, Street } from './city-index'
+import {
+  beachMaterial, cliffMaterial, curbMaterial, groundMaterial, lampHeadMaterial, lampPoolMaterial, paintMaterial,
+  seaMaterial, sidewalkMaterial, surfaceNight, surfaceWet, turfMaterial,
+} from '../render/surfaces'
 
-export function buildTerrain(index:CityIndex) {
+/** Miraflores sits ~72 m above the Costa Verde (AWS Terrain Tiles / SRTM); the face runs ~80 m. */
+export const CLIFF_DROP = 72, CLIFF_RUN = 80
+const ROAD_Y = .015, WALK_Y = .085, CURB_Y = .11, PAINT_Y = .03
+
+const key = (p: Point) => p[0].toFixed(1) + ',' + p[1].toFixed(1)
+const smooth = (t: number) => t * t * (3 - 2 * t)
+function noise1(x: number) { const i = Math.floor(x), f = x - i, h = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s) }; return h(i) + (h(i + 1) - h(i)) * smooth(f) }
+
+export function buildTerrain(index: CityIndex) {
   const group = new Group()
-  const asphalt = new MeshStandardNodeMaterial({color:'#767b80',side:DoubleSide,roughness:0.88})
+  const asphalt = new MeshStandardNodeMaterial({ color: '#767b80', side: DoubleSide, roughness: .88, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
   const materials = {
-    road:asphalt, walk:new MeshStandardMaterial({color:'#d9c8ab',roughness:.9,side:DoubleSide}),
-    curb:new MeshStandardMaterial({color:'#d8d1bd',side:DoubleSide}),
-    mark:new MeshStandardMaterial({color:'#e7dfc0',side:DoubleSide}),
-    median:new MeshStandardMaterial({color:'#d7ae6b',side:DoubleSide}),
-    turf:new MeshStandardMaterial({color:'#6a8551',side:DoubleSide}),
+    road: asphalt, walk: sidewalkMaterial(), curb: curbMaterial(), white: paintMaterial(false), yellow: paintMaterial(true),
+    turf: turfMaterial(), ground: groundMaterial(), cliff: cliffMaterial(), beach: beachMaterial(), sea: seaMaterial(),
   }
   type Layer = keyof typeof materials
-  const sections = new Map<string,{layer:Layer,shape:Surface}>()
-  function layer(name:Layer,x:number,z:number) {
-    const key = [name,Math.floor(x/128),Math.floor(z/128)].join('/')
-    let entry=sections.get(key)
-    if(!entry) {entry={layer:name,shape:new Surface()}; sections.set(key,entry)}
+  const sections = new Map<string, { layer: Layer, shape: Surface }>()
+  function layer(name: Layer, x: number, z: number) {
+    const id = [name, Math.floor(x / 128), Math.floor(z / 128)].join('/')
+    let entry = sections.get(id)
+    if (!entry) { entry = { layer: name, shape: new Surface() }; sections.set(id, entry) }
     return entry.shape
   }
-  for (const park of index.parks) {
-    const ids=earcut(park.flat())
-    const ground=layer('turf',park[0][0],park[0][1])
-    for(let i=0;i<ids.length;i+=3) {
-      const [a,b,c]=ids.slice(i,i+3).map(k=>[park[k][0],.022,park[k][1]])
-      ground.triangle(c,b,a)
-    }
-  }
-  for (const road of index.roads) {
-    const vehicular=road.drive
-    for (let i=1;i<road.points.length;i++) {
-      const a=road.points[i-1], b=road.points[i]
-      const dx=b[0]-a[0], dz=b[1]-a[1], len=Math.hypot(dx,dz)
-      if(len<.08)continue
-      const ux=dx/len,uz=dz/len,half=road.width/2
-      function p(t:number,side:number,y:number) {return [a[0]+ux*t+uz*side,y,a[1]+uz*t-ux*side]}
-      function strip(name:Layer,start:number,end:number,left:number,right:number,y:number) {
-        layer(name,a[0],a[1]).quad(p(start,left,y),p(start,right,y),p(end,right,y),p(end,left,y))
-      }
-      if(vehicular) {
-        strip('road',-.2,len+.2,-half,half,.09)
-        for(const s of [-1,1]) {
-          strip('walk',0,len,s*half,s*(half+2.3),.065)
-          strip('curb',0,len,s*half,s*(half+.22),.078)
-        }
-        if(road.width>=6 && len>4) {
-          for(let t=2;t<len-1;t+=9)strip(road.width>10?'median':'mark',t,Math.min(len,t+3),-.07,.07,.103)
-        }
-      }else strip('walk',-.2,len+.2,-half,half,.112)
-    }
-  }
-  for(const [sx,sz] of index.signals) {
-    let closest = 20, angle=0, width=0
-    for(const r of index.roads) {
-      if(!r.drive)continue
-      for(let i=1;i<r.points.length;i++) {
-        const [x,z]=r.points[i-1],end=r.points[i],dx=end[0]-x,dz=end[1]-z
-        const t=Math.max(0,Math.min(1,((sx-x)*dx+(sz-z)*dz)/(dx*dx+dz*dz||1)))
-        const d=Math.hypot(sx-x-t*dx,sz-z-t*dz)
-        if(d<closest){closest=d;angle=Math.atan2(dx,dz);width=r.width}
-      }
-    }
-    if(!width)continue
-    const cs=Math.cos(angle),sn=Math.sin(angle)
-    for(let k=-width/2+.5;k<width/2-.2;k+=1.05) {
-      const wp=(l:number,f:number)=>[sx+cs*l+sn*f,.124,sz-sn*l+cs*f]
-      layer('mark',sx,sz).quad(wp(k,3),wp(k+.5,3),wp(k+.5,5.7),wp(k,5.7))
-    }
-  }
-  for(const e of sections.values()) group.add(e.shape.mesh(materials[e.layer]))
-  const coastal=index.cliffs.some(p=>p.length>1)?index.cliffs:index.coast
-  function edge(x:number) {
-    let nearest=Infinity, answer=POI.malecon[1]+(x-POI.malecon[0])*.67
-    for(const line of coastal)for(let i=1;i<line.length;i++){
-      const [ax,az]=line[i-1],[bx,bz]=line[i]
-      const t=Math.max(0,Math.min(1,(x-ax)/(bx-ax||.0001))), dist=Math.abs(x-ax-t*(bx-ax))
-      if(dist<nearest){nearest=dist;answer=az+t*(bz-az)+(x-ax-t*(bx-ax))*.67}
+
+  // --- Cliff line, coast and ground height -------------------------------------------------
+  const coastal = index.cliffs.some(p => p.length > 1) ? index.cliffs : index.coast
+  function along(lines: Point[][], x: number, fallback: number) {
+    let nearest = Infinity, answer = fallback
+    for (const line of lines) for (let i = 1; i < line.length; i++) {
+      const [ax, az] = line[i - 1], [bx, bz] = line[i]
+      const t = Math.max(0, Math.min(1, (x - ax) / (bx - ax || .0001))), dist = Math.abs(x - ax - t * (bx - ax))
+      if (dist < nearest) { nearest = dist; answer = az + t * (bz - az) + (x - ax - t * (bx - ax)) * .67 }
     }
     return answer
   }
-  const earth=new Surface(),cliff=new Surface(),sand=new Surface(),shoreRoad=new Surface(),ocean=new Surface()
-  for(let x=-2300;x<2100;x+=20) {
-    const z=edge(x),n=edge(x+20),p=(x:number,y:number,z:number)=>[x,y,z]
-    earth.quad(p(x,-.025,-2500),p(x,-.025,z),p(x+20,-.025,n),p(x+20,-.025,-2500))
-    for(let i=0;i<4;i++) {
-      const y1=-16*i,y2=y1-16, w1=i*12,w2=w1+12
-      cliff.quad(p(x,y1,z+w1),p(x,y2,z+w2),p(x+20,y2,n+w2),p(x+20,y1,n+w1))
-    }
-    sand.quad(p(x,-64,z+48),p(x,-64,z+125),p(x+20,-64,n+125),p(x+20,-64,n+48))
-    shoreRoad.quad(p(x,-63.97,z+63),p(x,-63.97,z+76),p(x+20,-63.97,n+76),p(x+20,-63.97,n+63))
-    ocean.quad(p(x,-64.1,z+119),p(x,-64.1,6000),p(x+20,-64.1,6000),p(x+20,-64.1,n+119))
+  const edge = (x: number) => along(coastal, x, POI.malecon[1] + (x - POI.malecon[0]) * .67)
+  const coast = (x: number) => { const e = edge(x); return Math.max(e + CLIFF_RUN + 90, index.coast.length ? along(index.coast, x, e + 300) : e + 300) }
+  function profile(t: number) { return t < .86 ? .93 * Math.pow(t / .86, 1.12) : .93 + .07 * smooth((t - .86) / .14) }
+  function groundY(x: number, z: number) {
+    const d = z - edge(x)
+    if (d <= 0) return 0
+    if (d >= CLIFF_RUN) return -CLIFF_DROP
+    return -CLIFF_DROP * profile(d / CLIFF_RUN)
   }
-  for(const [surface,color,roughness] of [[earth,'#b6aa91',.92],[cliff,'#98735b',.95],[sand,'#bdac91',.9],[shoreRoad,'#555a59',.6],[ocean,'#477d84',.21]] as const)
-    group.add(surface.mesh(new MeshStandardMaterial({color,roughness,side:DoubleSide})))
-  return {group,asphalt,edge}
+  const P = (x: number, z: number, lift: number) => [x, groundY(x, z) + lift, z]
+
+  // --- Parks -------------------------------------------------------------------------------
+  for (const park of index.parks) {
+    const ids = earcut(park.flat()), ground = layer('turf', park[0][0], park[0][1])
+    for (let i = 0; i < ids.length; i += 3) {
+      const [a, b, c] = [ids[i], ids[i + 1], ids[i + 2]].map(k => P(park[k][0], park[k][1], .03))
+      ground.triangle(c, b, a)
+    }
+  }
+
+  // --- Road network: junctions first so sidewalks and paint stop at the corners ------------
+  const drive = index.roads.filter(r => r.drive)
+  const degree = new Map<string, number>(), reach = new Map<string, number>()
+  for (const r of drive) r.points.forEach((p, i) => {
+    const k = key(p), end = i === 0 || i === r.points.length - 1
+    degree.set(k, (degree.get(k) ?? 0) + (end ? 1 : 2))
+    reach.set(k, Math.max(reach.get(k) ?? 0, r.width / 2))
+  })
+  const junction = (p: Point) => (degree.get(key(p)) ?? 0) >= 3
+  const radius = (p: Point) => (reach.get(key(p)) ?? 3) + 1.4
+
+  function disc(name: Layer, [cx, cz]: Point, r: number, lift: number) {
+    const s = layer(name, cx, cz), n = 14
+    for (let i = 0; i < n; i++) {
+      const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2
+      s.triangle(P(cx, cz, lift), P(cx + Math.cos(a1) * r, cz + Math.sin(a1) * r, lift), P(cx + Math.cos(a0) * r, cz + Math.sin(a0) * r, lift))
+    }
+  }
+  const furniture = new StreetShapes(), pools = new StreetShapes()
+  const metal = new MeshStandardMaterial({ color: '#ffffff', roughness: .45, metalness: .6 })
+  const head = lampHeadMaterial(), poolMat = lampPoolMaterial()
+  const pole = new CylinderGeometry(.6, 1, 1, 8), bar = new BoxGeometry(), poolGeo = new PlaneGeometry(1, 1)
+  const lamps: Point[] = [], verges: Point[] = []
+  function lamp(x: number, z: number, yaw: number, tall: boolean) {
+    const y = groundY(x, z), h = tall ? 9 : 7.2, arm = tall ? 2.2 : 1.6
+    lamps.push([x, z])
+    furniture.put(pole, metal, x, y + h / 2, z, .11, h, .11, '#5d6266')
+    const ax = x + Math.sin(yaw) * arm / 2, az = z + Math.cos(yaw) * arm / 2
+    furniture.put(bar, metal, ax, y + h - .1, az, .07, .07, arm, '#5d6266', yaw)
+    const hx = x + Math.sin(yaw) * arm, hz = z + Math.cos(yaw) * arm
+    furniture.put(bar, head, hx, y + h - .18, hz, .34, .12, .72, '#ffffff', yaw)
+    pools.put(poolGeo, poolMat, hx, y + .12, hz, 15, 15, 1, '#ffffff', 0, 0, -Math.PI / 2)
+  }
+
+  function strip(name: Layer, a: Point, ux: number, uz: number, t0: number, t1: number, s0: number, s1: number, y: number) {
+    if (t1 - t0 < .05) return
+    const steps = Math.max(1, Math.ceil((t1 - t0) / 8))
+    const s = layer(name, a[0], a[1])
+    for (let i = 0; i < steps; i++) {
+      const ta = t0 + (t1 - t0) * i / steps, tb = t0 + (t1 - t0) * (i + 1) / steps
+      const q = (t: number, side: number) => P(a[0] + ux * t + uz * side, a[1] + uz * t - ux * side, y)
+      s.quad(q(ta, s0), q(ta, s1), q(tb, s1), q(tb, s0))
+    }
+  }
+  /** Vertical curb face between road and sidewalk. */
+  function face(a: Point, ux: number, uz: number, t0: number, t1: number, side: number) {
+    if (t1 - t0 < .05) return
+    const s = layer('curb', a[0], a[1])
+    const q = (t: number, y: number) => P(a[0] + ux * t + uz * side, a[1] + uz * t - ux * side, y)
+    s.quad(q(t0, ROAD_Y), q(t0, CURB_Y), q(t1, CURB_Y), q(t1, ROAD_Y))
+  }
+  function zebra(a: Point, ux: number, uz: number, t0: number, half: number) {
+    for (let s = -half + .45; s < half - .3; s += 1.1) strip('white', a, ux, uz, t0, t0 + 3.2, s, s + .55, PAINT_Y)
+  }
+  const hashed = (n: number) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s) }
+
+  for (const road of index.roads) {
+    const half = road.width / 2
+    let travelled = 0, nextLamp = 12 + hashed(road.id ?? 1) * 10, side = 1
+    const verge = road.drive && /^(residential|tertiary|secondary|unclassified|living_street)/.test(road.kind) && hashed((road.id ?? 0) + 3) < .72 && road.sidewalk >= 2.2 ? 1.1 : 0
+    for (let i = 1; i < road.points.length; i++) {
+      const a = road.points[i - 1], b = road.points[i]
+      const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz)
+      if (len < .08) continue
+      const ux = dx / len, uz = dz / len
+      if (!road.drive) { strip('walk', a, ux, uz, -.2, len + .2, -half, half, WALK_Y + .01); travelled += len; continue }
+      strip('road', a, ux, uz, -.15, len + .15, -half, half, ROAD_Y)
+      if (i > 1 && !junction(a)) disc('road', a, half, ROAD_Y)
+      const ta = junction(a) ? radius(a) : 0, tb = junction(b) ? radius(b) : 0
+      const w0 = ta, w1 = len - tb
+      for (const s of [-1, 1]) {
+        strip('curb', a, ux, uz, w0, w1, s * half, s * (half + .22), CURB_Y)
+        face(a, ux, uz, w0, w1, s * half)
+        if (verge) {
+          strip('turf', a, ux, uz, w0, w1, s * (half + .22), s * (half + .22 + verge), WALK_Y)
+          const off = s * (half + .22 + verge / 2)
+          for (let t = w0 + 5 - ((travelled + w0) % 11); t < w1 - 3; t += 11) if (t > w0 + 2 && hashed(t * 7 + travelled + s) < .8) verges.push([a[0] + ux * t + uz * off, a[1] + uz * t - ux * off])
+        }
+        strip('walk', a, ux, uz, w0, w1, s * (half + .22 + verge), s * (half + road.sidewalk), WALK_Y)
+      }
+      // Paint (Peruvian practice: yellow between opposing flows, dashed white between lanes).
+      const p0 = ta + 1.5, p1 = len - tb - 1.5
+      if (road.width >= 5.6 && p1 > p0 && road.kind !== 'service') {
+        const laneW = road.width / road.lanes
+        const dashes = (offset: number) => {
+          for (let t = p0 - ((travelled + p0) % 8); t < p1; t += 8) strip('white', a, ux, uz, Math.max(p0, t), Math.min(p1, t + 3), offset - .06, offset + .06, PAINT_Y)
+        }
+        if (!road.oneWay) {
+          strip('yellow', a, ux, uz, p0, p1, -.2, -.08, PAINT_Y); strip('yellow', a, ux, uz, p0, p1, .08, .2, PAINT_Y)
+          for (let j = 1; j < road.lanes / 2; j++) { dashes(j * laneW); dashes(-j * laneW) }
+        } else for (let j = 1; j < road.lanes; j++) dashes(-half + j * laneW)
+      }
+      // Crosswalks and stop lines where the segment meets a junction.
+      if (road.width >= 5.5 && road.kind !== 'service') {
+        if (tb && len > tb + 5) {
+          zebra(a, ux, uz, len - tb - 3.2, half)
+          strip('white', a, ux, uz, len - tb - 4.1, len - tb - 3.7, road.oneWay ? -half + .3 : -half + .3, road.oneWay ? half - .3 : -.25, PAINT_Y)
+        }
+        if (ta && len > ta + 5) {
+          zebra(a, ux, uz, ta, half)
+          if (!road.oneWay) strip('white', a, ux, uz, ta + 3.7, ta + 4.1, .25, half - .3, PAINT_Y)
+        }
+      }
+      // Street lighting every ~30 m, both sides on avenues.
+      if (road.kind !== 'service') {
+        while (nextLamp < travelled + len) {
+          const t = nextLamp - travelled
+          if (t > ta + 2 && t < len - tb - 2) {
+            const both = road.width >= 9
+            for (const s of both ? [-1, 1] : [side]) {
+              const off = s * (half + .55)
+              lamp(a[0] + ux * t + uz * off, a[1] + uz * t - ux * off, Math.atan2(-uz * s, ux * s), road.width >= 9)
+            }
+            side = -side
+          }
+          nextLamp += road.width >= 9 ? 32 : 30
+        }
+      }
+      travelled += len
+    }
+  }
+  for (const [k, d] of degree) if (d >= 3) {
+    const [x, z] = k.split(',').map(Number)
+    disc('road', [x, z], (reach.get(k) ?? 3) + .3, ROAD_Y)
+  }
+  // OSM crossings away from junctions (mid-block zebras).
+  const segments: [Point, Point, Street][] = []
+  for (const r of drive) for (let i = 1; i < r.points.length; i++) segments.push([r.points[i - 1], r.points[i], r])
+  for (const c of index.crossings ?? []) {
+    let best = 6, pick: [Point, Point, Street] | undefined, along = 0
+    for (const s of segments) {
+      const [a, b] = s, dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1
+      const t = Math.max(0, Math.min(1, ((c[0] - a[0]) * dx + (c[1] - a[1]) * dz) / l2))
+      const d = Math.hypot(c[0] - a[0] - dx * t, c[1] - a[1] - dz * t)
+      if (d < best) { best = d; pick = s; along = t * Math.sqrt(l2) }
+    }
+    if (!pick || pick[2].width < 5.5) continue
+    const [a, b, r] = pick, len = Math.hypot(b[0] - a[0], b[1] - a[1])
+    const ends = [a, b].filter(junction).map(p => Math.hypot(p[0] - c[0], p[1] - c[1]))
+    if (ends.some(e => e < radius(a) + 9)) continue
+    zebra(a, (b[0] - a[0]) / len, (b[1] - a[1]) / len, along - 1.6, r.width / 2)
+  }
+
+  // --- Plateau ground, cliff face, Costa Verde and the Pacific ---------------------------------
+  const ground = layer('ground', 0, 0)
+  for (let x = -2300; x < 2100; x += 20) {
+    const z = edge(x), n = edge(x + 20)
+    ground.quad([x, -.02, -2500], [x, -.02, z], [x + 20, -.02, n], [x + 20, -.02, -2500])
+  }
+  const cliff = new Surface(), sea = new SeaStrip()
+  const rows = 9
+  for (let x = -2300; x < 2100; x += 6) {
+    const col = (xx: number) => {
+      const e = edge(xx), c = coast(xx), out: number[][] = []
+      for (let r = 0; r <= rows; r++) {
+        const t = r / rows, jitter = r === 0 || r === rows ? 0 : (noise1(xx * .09 + r * 7.3) - .5) * 7 * Math.sin(t * Math.PI)
+        out.push([xx, -CLIFF_DROP * profile(t) + (noise1(xx * .05 + r) - .5) * 2.4 * Math.sin(t * Math.PI), e + t * CLIFF_RUN + jitter])
+      }
+      return { out, e, c }
+    }
+    const A = col(x), B = col(x + 6)
+    for (let r = 0; r < rows; r++) cliff.quad(A.out[r], A.out[r + 1], B.out[r + 1], B.out[r])
+    const y = -CLIFF_DROP
+    layer('ground', x, A.e + 200).quad([x, y - .02, A.e + CLIFF_RUN], [x, y - .02, A.c - 46], [x + 6, y - .02, B.c - 46], [x + 6, y - .02, B.e + CLIFF_RUN])
+    layer('beach', x, A.c).quad([x, y + .02, A.c - 46], [x, y - .25, A.c + 6], [x + 6, y - .25, B.c + 6], [x + 6, y + .02, B.c - 46])
+    sea.column(x, x + 6, A.c, B.c, y - .3)
+  }
+  group.add(cliff.mesh(materials.cliff))
+  const seaMesh = sea.mesh(materials.sea); seaMesh.receiveShadow = false; group.add(seaMesh)
+  for (const e of sections.values()) group.add(e.shape.mesh(materials[e.layer]))
+  furniture.finish(group)
+  const glow = new Group(); pools.finish(glow)
+  glow.traverse(o => { o.castShadow = false; o.receiveShadow = false; o.renderOrder = 2 })
+  group.add(glow)
+
+  return {
+    group, asphalt, edge, coast, groundY, lamps, verges,
+    wet(on: boolean) { surfaceWet.value = on ? 1 : 0 },
+    update(night: number) { surfaceNight.value = night },
+  }
+}
+
+/** Sea quads from the shoreline outwards with a `_shore` distance attribute for foam. */
+class SeaStrip {
+  private pos: number[] = []
+  private shore: number[] = []
+  private readonly steps = [-6, 0, 6, 16, 34, 70, 140, 300, 700, 2000, 5000]
+  column(x0: number, x1: number, c0: number, c1: number, y: number) {
+    for (let i = 1; i < this.steps.length; i++) {
+      const a = this.steps[i - 1], b = this.steps[i]
+      const v = [[x0, y, c0 + a, a], [x0, y, c0 + b, b], [x1, y, c1 + b, b], [x1, y, c1 + a, a]]
+      for (const k of [0, 1, 3, 1, 2, 3]) { this.pos.push(v[k][0], v[k][1], v[k][2]); this.shore.push(Math.max(0, v[k][3])) }
+    }
+  }
+  mesh(material: MeshStandardNodeMaterial) {
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(this.pos, 3))
+    g.setAttribute('_shore', new Float32BufferAttribute(this.shore, 1))
+    g.setAttribute('normal', new Float32BufferAttribute(this.pos.map((_, i) => i % 3 === 1 ? 1 : 0), 3))
+    g.computeBoundingSphere()
+    return new Mesh(g, material)
+  }
 }

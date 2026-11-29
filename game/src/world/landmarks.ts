@@ -12,7 +12,6 @@ const bellRoof=new ConeGeometry(1,1,4)
 const arch=new TorusGeometry(1,.11,8,28,Math.PI)
 const fullRing=new TorusGeometry(1,.12,8,40)
 const canopy = new ConeGeometry(1,1,12)
-const treeColors=['#527347','#557941','#486a49','#617948','#456743','#72844c']
 
 function plaque(parent:Group,words:string,base:string,color:string,x:number,y:number,z:number,width:number,yaw=0) {
   const c=document.createElement('canvas')
@@ -44,21 +43,6 @@ export function buildLandmarks(index:CityIndex, edge:(x:number)=>number) {
     shapes.put(cone,metal,x,4.99,z,.5,.36,.5,modern?'#5b6868':ink)
     C(x,5.22,z,.04,.19,ink)
   }
-  function tree(x:number,z:number,id:number) {
-    const n=Math.abs(Math.sin(x*125.7+z*51.5)),h=6+n*2.8
-    C(x,h*.35,z,.22+n*.13,h*.7,'#756858')
-    if(id%9===1) {
-      for(let j=0;j<11;j++) {
-        const a=j*2.4,r=1.5+.3*Math.sin(j)
-        shapes.put(round,plain,x+Math.sin(a)*r,h*.75+.15*Math.cos(a),z+Math.cos(a)*r,.46,.23,2.45,'#577b48',a,0,.22)
-        shapes.put(round,plain,x+Math.sin(a)*r*1.85,h*.62,z+Math.cos(a)*r*1.85,.28,.13,1.08,'#657f46',a,0,.7)
-      }
-    } else for(let j=0;j<6;j++) {
-      const a=j*2.4+.3,r=j===0?0:1.45
-      shapes.put(round,plain,x+Math.sin(a)*r,h*(j===0?.92:.79)+Math.sin(a)*.44,z+Math.cos(a)*r,2.45+n,1.83+n,2.46+n,treeColors[(id+j)%treeColors.length])
-    }
-  }
-  for(let i=0;i<index.trees.length;i++)tree(...index.trees[i],i)
   for(let i=0;i<index.furniture.length;i++){
     const [x,z]=index.furniture[i]
     if(i%3===0)bench(x,z,i*.8)
