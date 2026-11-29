@@ -1,14 +1,14 @@
 <script setup lang="ts">
 /**
- * Selector de mapa para todas las vistas. Con los 3 mapas del benchmark es un
- * control segmentado; cuando se importan más (vista Dataset) pasa a ser un menú
+ * Selector de mapa para todas las vistas. Con solo los 3 mapas del benchmark es un
+ * control segmentado; en cuanto se importa uno (vista Dataset) pasa a ser un menú
  * para que la barra no se desborde.
  */
 import { computed } from 'vue'
 import { motor } from '../core/motor'
 import Segmented from './Segmented.vue'
 
-const MAXIMO_SEGMENTADO = 4
+const MAXIMO_SEGMENTADO = 3
 
 defineProps<{ etiqueta?: string }>()
 const modelo = defineModel<string>({ required: true })
