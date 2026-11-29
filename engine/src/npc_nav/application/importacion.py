@@ -6,7 +6,9 @@ todos los casos de uso (buscar, comparar, simular, patrullaje, pasillo) lo
 aceptan por su nombre, sin cambiar ningún algoritmo.
 
 Pasos:
-    1. interpretar el texto del .map (y del .scen si viene) con el repositorio
+    1. interpretar el texto del .map (y del .scen si viene) con el repositorio; el .scen
+       nombra el mapa por su archivo original, así que sus casos pasan a llevar el
+       nombre elegido en el sistema (deben hablar de un solo mapa)
     2. rechazar mapas demasiado grandes para el servidor
     3. si no hay .scen, generar consultas con su costo óptimo calculado por Dijkstra
     4. validar el par con las mismas reglas que `npc-nav validar`
@@ -14,6 +16,7 @@ Pasos:
     6. guardar el par en la carpeta de importados del repositorio
 """
 
+from dataclasses import replace
 from random import Random
 
 from ..algorithms.ufds import regiones_conectadas
@@ -91,6 +94,8 @@ def importar_mapa(repositorio, nombre: str, texto_mapa: str, texto_escenarios: s
                          'elimine alguno antes de subir otro')
 
     mapa, casos = repositorio.interpretar(nombre, texto_mapa, texto_escenarios)      # 1.
+    if casos is not None:
+        casos = _renombrar_casos(casos, mapa.nombre)
     if (max(mapa.alto, mapa.ancho) > MAXIMO_LADO                                     # 2.
             or mapa.alto * mapa.ancho > MAXIMO_CELDAS):
         raise ValueError(f'El mapa mide {mapa.ancho}×{mapa.alto}; el máximo admitido es '
@@ -101,10 +106,17 @@ def importar_mapa(repositorio, nombre: str, texto_mapa: str, texto_escenarios: s
         casos, origen = generar_escenarios(mapa, generar, semilla), 'generados'
     resumen = validar_par(mapa, casos)                                               # 4.
     comprobacion = comprobar_muestra(mapa, casos)                                    # 5.
-    repositorio.guardar_importado(nombre, texto_mapa, casos,                         # 6.
-                                  texto_escenarios if origen == 'publicados' else None)
+    repositorio.guardar_importado(nombre, texto_mapa, casos)                         # 6.
     return {**resumen, 'nombre': nombre, 'origen_escenarios': origen,
             'comprobacion': comprobacion}
+
+
+def _renombrar_casos(casos, nombre_mapa: str) -> tuple[Escenario, ...]:
+    """Asigna a los casos de un .scen subido el nombre del mapa en el sistema."""
+    originales = {caso.mapa.split('/')[-1] for caso in casos}
+    if len(originales) > 1:
+        raise ValueError(f'El .map.scen mezcla casos de varios mapas: {", ".join(sorted(originales))}')
+    return tuple(replace(caso, mapa=nombre_mapa) for caso in casos)
 
 
 def eliminar_mapa_importado(repositorio, nombre: str) -> None:
