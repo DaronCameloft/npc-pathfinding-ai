@@ -13,7 +13,7 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
   const overlay=new Overlay(view.scene)
   const life=await createStreetLife(view.scene,view.camera,canvas,{
     spawn:foot.snap(POI.kennedy),canWalk:foot.walk,roads:view.index.roads.filter(r=>r.drive).map(r=>r.points),
-    onCrime:n=>residents.crime(n),onMessage:notice,onBlock:(x,z)=>{if(road.walk(x,z))residents.barrier(road.closest(x,z))},
+    onCrime:n=>residents.crime(n),onMessage:notice,onBlock:(x,z)=>{if(road.walk(x,z))residents.barrier(road.closest(x,z),false)},
     onDriverFlee:(id,x,z)=>residents.flee(id,x,z)
   })
   const residents=new Residents(foot,road,life,notice)
@@ -78,6 +78,16 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
     }catch(e){get('lab-info').textContent=e instanceof Error?e.message:'Comparación interrumpida'}finally{comparing=false}
   }
   get('toggle-lab').onclick=toggleLab
+  const experiment=document.createElement('button')
+  experiment.className='action';experiment.textContent='Bloquear ruta de patrulla'
+  experiment.onclick=()=>{
+    const patrol=residents.featured.find(a=>a.kind==='police' && a.remaining().length>4)
+    if(!patrol){notice('Inicia Persecución en el malecón y espera a que la patrulla reciba su ruta.');return}
+    const rest=patrol.remaining()
+    residents.barrier(rest[Math.min(rest.length-2,10)])
+    notice('Barrera colocada en la ruta de '+patrol.id)
+  }
+  get('lab').append(experiment)
   function update(dt:number){
     life.setNight(view.getHour()<6||view.getHour()>18.3)
     if(active)residents.update(dt,[life.position.x,life.position.z])

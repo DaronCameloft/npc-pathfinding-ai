@@ -3,6 +3,7 @@ import { createCityView, type Quality } from './render/city-view'
 import { Survey } from './core/survey'
 import { POI } from './world/geography'
 import type { enterDistrict } from './gameplay/district'
+import type { Activities } from './gameplay/activities'
 import { drawAtlas } from './ui/atlas'
 
 export const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
@@ -22,6 +23,7 @@ async function boot(){
   const view=await createCityView(canvas,quality),survey=new Survey(view.camera,canvas)
   let playing=false,free=false,place:keyof typeof POI='kennedy'
   let district:Awaited<ReturnType<typeof enterDistrict>>|undefined
+  let activities:Activities|undefined
   const photo=params.get('foto')==='1'
   if(photo)document.body.classList.add('photo')
   const supplied=params.get('lugar')
@@ -56,10 +58,19 @@ async function boot(){
     else if(page==='settings'){
       panel('Ajustes','<div class="settings"><label>Calidad gráfica<select id="quality">'+qualities.map(q=>'<option>'+q+'</option>').join('')+'</select></label><label>Hora del distrito<input id="hour" type="range" min="0" max="23.9" step=".1"></label><label>Visitar lugar<select id="spot">'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label><p>En cámara libre, usa WASD para moverte, Q/E para bajar o subir y arrastra para mirar.</p></div>')
       const q=el<HTMLSelectElement>('quality'),h=el<HTMLInputElement>('hour'),spot=el<HTMLSelectElement>('spot')
+      const wet=document.createElement('label')
+      wet.innerHTML='<span><input id="drizzle" type="checkbox"> Garúa · asfalto húmedo</span>'
+      el('dialog-body').querySelector('.settings')!.prepend(wet)
+      const drizzle=el<HTMLInputElement>('drizzle')
+      drizzle.checked=view.isDrizzling();drizzle.onchange=()=>view.setDrizzle(drizzle.checked)
+      const help=document.createElement('details')
+      help.innerHTML='<summary>Controles del jugador</summary><p>WASD para moverte, Mayús para correr, Espacio para saltar, Ctrl para agacharte. Arrastra para girar la cámara. Usa E junto a un vehículo para subir o bajar, Espacio para el freno de mano y R para la radio.</p><p>1–4 selecciona puños o un arma. Clic ataca, clic derecho bloquea y Q esquiva. X vuelca el vehículo. V alterna la cámara libre, B coloca una barrera y Tab abre las actividades.</p><p>F3 muestra las rutas. Apunta a un NPC con el cursor y pulsa F4 para comparar algoritmos.</p>'
+      el('dialog-body').append(help)
       q.value=quality;q.onchange=()=>{quality=q.value as Quality;view.setQuality(quality);localStorage.setItem('lima-quality',quality)}
       h.value=String(view.getHour());h.oninput=()=>view.setHour(Number(h.value))
       spot.value=place;spot.onchange=()=>{place=spot.value as keyof typeof POI;viewpoint();district?.teleport(POI[place])}
-    }else panel('Controles','<p>Usa WASD para moverte, Mayús para correr, Espacio para saltar y Ctrl para agacharte. Pulsa E junto a un vehículo para subir. V activa la cámara libre.</p>')
+    }else if(activities)activities.list()
+    else panel('Actividades','<p>Preparando los personajes y las rejillas del distrito…</p>')
   })
   el('engine').textContent='Despertando el motor…'
   el('toggle-lab').hidden=true
@@ -67,18 +78,31 @@ async function boot(){
     if(dialog.open||e.repeat)return
     if(e.key==='Escape'&&playing){activate(false);return}
     if(!playing)return
+    if(e.code==='Tab'){e.preventDefault();document.querySelector<HTMLButtonElement>('#hud [data-dialog="activities"]')?.click();return}
+    if(e.code==='KeyB'&&district?.residents.roadReady)activities?.barrier()
     if(e.code==='KeyV'){free=!free;if(free&&district)survey.aim(district.position,[0,9,16]);controls()}
     if(e.code==='F3'||e.code==='F4'){
       e.preventDefault();if(e.code==='F3')district?.toggleLab();else void district?.compare()
     }
   })
-  let last=performance.now()
+  let last=performance.now(), labelAt=0
   function frame(now:number){const dt=Math.min(.1,(now-last)/1000);last=now
     survey.update(dt);district?.update(dt);view.render(dt)
+    if(playing && !dialog.open && activities){
+      const msg=activities.update(dt);el('objective').hidden=!msg;el('objective').textContent=msg
+    }else el('objective').hidden=true
+    if(playing&&district&&now-labelAt>550){
+      labelAt=now;const [x,z]=free?[view.camera.position.x,view.camera.position.z]:district.position
+      drawAtlas(el<HTMLCanvasElement>('radar'),view.index,[x,z])
+      let closest=Infinity
+      for(const [key,p] of Object.entries(POI)){const d=Math.hypot(p[0]-x,p[1]-z);if(d<closest){closest=d;el('place').textContent=labels[key as keyof typeof POI]}}
+    }
     requestAnimationFrame(frame)}
   requestAnimationFrame(frame)
   const {enterDistrict}=await import('./gameplay/district')
   district=await enterDistrict(view,canvas,notice)
+  const activityModule=await import('./gameplay/activities')
+  activities=new activityModule.Activities(district.residents,district.overlay,{panel,notice,close:()=>dialog.close(),play:()=>{free=false;activate(true)}})
   el('toggle-lab').hidden=false;controls()
 }
 boot().catch(e=>{el('engine').textContent='Error al abrir la ciudad · '+e.message;console.error(e)})

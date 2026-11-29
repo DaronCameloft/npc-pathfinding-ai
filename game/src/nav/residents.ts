@@ -1,6 +1,6 @@
 import { api, EngineError, type Plan, type Session } from './api-client'
 import { distance, FOOT, Grid, same } from './navgrid'
-import { celdaAMundo, mundoACelda, POI, type Cell, type Point } from '../world/geography'
+import { celdaAMundo, type Cell, type Point } from '../world/geography'
 import type { StreetLife } from '../actors/street-life'
 
 export class Walker {
@@ -31,7 +31,7 @@ export class Residents {
   heroes:Walker[]=[]
   private patrols:Patrol[]=[]
   private crowd:Walker[]=[]
-  private cache:Cell[][]=[]
+  private cache=new Map<string,Cell[][]>()
   private obstacles=new Map<string,Cell>()
   private spots:Cell[]
   wanted=0
@@ -60,8 +60,10 @@ export class Residents {
   }
   private async routeHero(a:Walker){
     a.busy=true;a.last=this.clock
-    const start=this.foot.closest(...a.pos),end=this.spots[(++a.sequence)%this.spots.length]
-    try{const r=await api.route(FOOT,start,end);if(r.ruta.length)a.assign(r.ruta)}
+    const start=this.foot.closest(...a.pos)
+    const end=!a.done && a.path.length ? a.path[a.path.length-1] : this.spots[(++a.sequence)%this.spots.length]
+    const blocks=this.blocked.filter(c=>this.foot.open(c)&&!same(c,start)&&!same(c,end))
+    try{const r=await api.route(FOOT,start,end,blocks);if(r.ruta.length)a.assign(r.ruta)}
     catch(e){this.report(e)}finally{a.busy=false}
   }
   private async populate(){
@@ -71,9 +73,13 @@ export class Residents {
       try{
         const run=await api.route(FOOT,a,b,[],0)
         if(run.ruta.length<3)continue
-        this.cache.push(run.ruta)
+        for(const p of [run.ruta,[...run.ruta].reverse()]){
+          const key=p[0].join(',')
+          const options=this.cache.get(key)??[]
+          options.push(p);this.cache.set(key,options)
+        }
         const actor=new Walker('residente '+i,celdaAMundo(...a))
-        actor.sequence=this.cache.length-1;actor.assign(run.ruta);actor.step((i%6)*2)
+        actor.sequence=i;actor.assign(run.ruta);actor.step((i%6)*2)
         this.crowd.push(actor)
       }catch(e){this.report(e);return}
     }
@@ -86,11 +92,14 @@ export class Residents {
     api.route(FOOT,this.foot.closest(x,z),this.spots[(this.crowd.length+5)%this.spots.length]).then(r=>actor.assign(r.ruta)).catch(e=>this.report(e)).finally(()=>actor.busy=false)
   }
   crime(amount:number){this.wanted=Math.min(5,this.wanted+amount);this.quiet=0}
-  barrier(cell:Cell) {
+  barrier(cell:Cell,physical=true) {
     const key=cell.join(',')
     if(this.obstacles.has(key))this.obstacles.delete(key)
     else this.obstacles.set(key,cell)
+    if(physical)this.life.setBarrier(...celdaAMundo(...cell),this.obstacles.has(key))
+    return this.obstacles.has(key)
   }
+  obstructs(a:Walker){return this.obstacles.size>0 && a.path.slice(a.cursor+1).some(c=>this.obstacles.has(c.join(',')))}
   private retire(a:Patrol){a.retired=true; this.life.removeAgent(a.id);if(a.session)void api.close(a.session.id).catch(()=>{})}
   private async control(a:Patrol,goal:Cell){
     a.busy=true;a.last=this.clock
@@ -110,6 +119,7 @@ export class Residents {
           const previous=a.changes?a.changes.split(';').map(s=>s.split(',').map(Number) as Cell):[]
           const block=valid.filter(p=>!previous.some(q=>same(q,p)))
           const free=previous.filter(p=>!valid.some(q=>same(q,p)))
+          if(!free.length && !block.some(p=>a.path.slice(a.cursor+1).some(q=>same(p,q))))return
           const s=await api.block(active.id,block,free)
           if(a.retired)return
           this.lastRepair=s.nuevas;a.session=s;a.ack=0;a.changes=version;a.assign(s.ruta_restante)
@@ -125,11 +135,15 @@ export class Residents {
   }
   update(dt:number,player:Point){
     this.clock+=dt
-    for(const a of this.heroes){a.step(dt*1.7);if(a.done&&!a.busy&&this.clock-a.last>=1.5)void this.routeHero(a)}
+    for(const a of this.heroes){
+      const next=a.path[a.cursor+1]
+      if(!next||!this.obstacles.has(next.join(',')))a.step(dt*1.7)
+      if(!a.busy&&this.clock-a.last>=1.5&&(a.done||this.obstructs(a)))void this.routeHero(a)
+    }
     for(const a of this.crowd){
       if(a.done&&!a.busy&&a.path.length>1){
-        // Reversing an API-returned route is valid on this undirected grid.
-        a.assign([...a.path].reverse())
+        const options=this.cache.get(a.path[a.path.length-1].join(','))
+        a.assign(options?.length?options[(++a.sequence)%options.length]:[...a.path].reverse())
       }
       if(Math.hypot(a.pos[0]-player[0],a.pos[1]-player[1])>1.9)a.step(dt*1.2)
     }
@@ -141,7 +155,8 @@ export class Residents {
         this.patrols.push(new Patrol('patrulla '+(i+1),celdaAMundo(...cell),'police'))
       }
       for(const a of this.patrols){
-        a.step(dt*8)
+        const next=a.path[a.cursor+1]
+        if(!next||!this.obstacles.has(next.join(',')))a.step(dt*8)
         if(!a.busy && this.clock-a.last>=1.5)void this.control(a,this.road.closest(...player,160))
       }
     }

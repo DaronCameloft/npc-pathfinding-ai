@@ -5,6 +5,7 @@ import { createPhysics, StreetPhysics } from '../physics/street-world'
 import { makePerson } from './models'
 import { AgentKind, StreetCast } from './street-cast'
 import { Point, StreetCar, Traffic } from './traffic'
+import type { Collider } from '@dimforge/rapier3d-compat'
 
 export interface StreetOptions {
   spawn: Point
@@ -23,6 +24,8 @@ const axis = new Vector3(), target = new Vector3(), view = new Vector3(), aim = 
 const origin = new Vector3(), forward = new Vector3()
 const rotation = new Quaternion()
 const gunGeometry = new BoxGeometry(1, 1, 1)
+const barrierBlack = new MeshStandardMaterial({color:0x353b37})
+const barrierOchre = new MeshStandardMaterial({color:0xeaa961})
 const gunMaterial = new MeshStandardMaterial({ color: 0x384a4c, roughness: 0.66 })
 const flashGeometry = new CircleGeometry(0.1, 6)
 const flashMaterial = new MeshBasicMaterial({ color: 0xffda88, side: DoubleSide })
@@ -76,6 +79,7 @@ export class StreetLife {
   private pointerY = 0
   private lastTurn = 0
   private marksCursor = 0
+  private barriers = new Map<string,{mesh:Group; collider:Collider}>()
   readonly position = new Vector3()
 
   constructor(private scene: Scene, private camera: PerspectiveCamera, private canvas: HTMLCanvasElement,
@@ -111,6 +115,27 @@ export class StreetLife {
   }
   setRoads(roads: Point[][]) { this.traffic.seed(roads, this.options.spawn) }
   setNight(night: boolean) { this.night = night }
+  setBarrier(x:number,z:number,enabled:boolean) {
+    const key=x+','+z,existing=this.barriers.get(key)
+    if(existing && !enabled){
+      this.physics.world.removeCollider(existing.collider,true)
+      existing.mesh.removeFromParent()
+      this.barriers.delete(key)
+    }
+    if(existing || !enabled)return
+    const mesh=new Group()
+    for(let i=0;i<5;i++){
+      const block=new Mesh(gunGeometry,i%2?barrierBlack:barrierOchre)
+      block.position.set(i*.38-.76,.65,0);block.scale.set(.38,.65,.42);mesh.add(block)
+    }
+    for(const dx of [-.72,.72]){
+      const foot=new Mesh(gunGeometry,barrierBlack)
+      foot.position.set(dx,.18,0);foot.scale.set(.19,.36,.7);mesh.add(foot)
+    }
+    mesh.position.set(x,0,z);this.scene.add(mesh)
+    const collider=this.physics.world.createCollider(this.physics.R.ColliderDesc.cuboid(.95,.5,.35).setTranslation(x,.5,z))
+    this.barriers.set(key,{mesh,collider})
+  }
   private updateHeadlights() {
     let closest: StreetCar | undefined
     let distance = 70 ** 2

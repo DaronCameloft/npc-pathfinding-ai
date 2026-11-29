@@ -1,12 +1,12 @@
 import earcut from 'earcut'
-import { DoubleSide, Group, MeshStandardMaterial } from 'three/webgpu'
+import { DoubleSide, Group, MeshStandardMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { Surface } from './geometry'
 import { POI, type Point } from './geography'
 import type { CityIndex } from './city-index'
 
 export function buildTerrain(index:CityIndex) {
   const group = new Group()
-  const asphalt = new MeshStandardMaterial({color:'#767b80',side:DoubleSide,roughness:0.61})
+  const asphalt = new MeshStandardNodeMaterial({color:'#767b80',side:DoubleSide,roughness:0.88})
   const materials = {
     road:asphalt, walk:new MeshStandardMaterial({color:'#d9c8ab',roughness:.9,side:DoubleSide}),
     curb:new MeshStandardMaterial({color:'#d8d1bd',side:DoubleSide}),
