@@ -1,0 +1,445 @@
+import { BoxGeometry, CircleGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  PerspectiveCamera, PlaneGeometry, Quaternion, Scene, SpotLight, Vector3 } from 'three/webgpu'
+import { StreetAudio } from '../core/audio'
+import { createPhysics, StreetPhysics } from '../physics/street-world'
+import { makePerson } from './models'
+import { AgentKind, StreetCast } from './street-cast'
+import { Point, StreetCar, Traffic } from './traffic'
+
+export interface StreetOptions {
+  spawn: Point
+  canWalk: (x: number, z: number) => boolean
+  roads?: Point[][]
+  onCrime?: (severity: number) => void
+  onBlock?: (x: number, z: number) => void
+  onMessage?: (text: string) => void
+  onDriverFlee?: (id: string, x: number, z: number) => void
+}
+
+const weapons = ['Puños', 'Pistola', 'Escopeta', 'Subfusil'] as const
+const normalZ = new Vector3(0, 0, 1)
+const vertical = new Vector3(0, 1, 0)
+const axis = new Vector3(), target = new Vector3(), view = new Vector3(), aim = new Vector3()
+const origin = new Vector3(), forward = new Vector3()
+const rotation = new Quaternion()
+const gunGeometry = new BoxGeometry(1, 1, 1)
+const gunMaterial = new MeshStandardMaterial({ color: 0x384a4c, roughness: 0.66 })
+const flashGeometry = new CircleGeometry(0.1, 6)
+const flashMaterial = new MeshBasicMaterial({ color: 0xffda88, side: DoubleSide })
+const markGeometry = new PlaneGeometry(0.105, 0.105)
+const markMaterial = new MeshBasicMaterial({ color: 0x544e45, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 })
+const gameKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'Space',
+  'KeyE', 'KeyR', 'KeyQ', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+
+export async function createStreetLife(scene: Scene, camera: PerspectiveCamera, canvas: HTMLCanvasElement, options: StreetOptions) {
+  const physics = await createPhysics(options.canWalk)
+  return new StreetLife(scene, camera, canvas, options, physics)
+}
+export class StreetLife {
+  private avatar = makePerson(0, true)
+  private sound: StreetAudio
+  private cast: StreetCast
+  private traffic: Traffic
+  private held = new Set<string>()
+  private events = new AbortController()
+  private active = false
+  private guarding = false
+  private firing = false
+  private dragging = false
+  private dragged = 0
+  private velocityY = 0
+  private yaw = Math.PI * 0.83
+  private pitch = 0.27
+  private zoom = 4.25
+  private cameraSet = false
+  private runSpeed = 0
+  private health = 100
+  private armor = 40
+  private dodge = 0
+  private cooldown = 0
+  private attackTime = 0
+  private combo = 0
+  private comboTimeout = 0
+  private weapon = 0
+  private gun = new Group()
+  private flash = new Mesh(flashGeometry, flashMaterial)
+  private marks: Mesh[] = []
+  private driving?: StreetCar
+  private boarding?: { car: StreetCar; timer: number }
+  private clock = 0
+  private previousTime = 0
+  private driverIndex = 0
+  private steering = 0
+  private night = false
+  private headlights = [new SpotLight(0xffe8b9, 125, 36, 0.36, 0.47), new SpotLight(0xffe3b0, 92, 28, 0.38, 0.5)]
+  private pointerX = 0
+  private pointerY = 0
+  private lastTurn = 0
+  private marksCursor = 0
+  readonly position = new Vector3()
+
+  constructor(private scene: Scene, private camera: PerspectiveCamera, private canvas: HTMLCanvasElement,
+    private options: StreetOptions, private physics: StreetPhysics) {
+    this.sound = new StreetAudio(camera)
+    this.cast = new StreetCast(scene, physics)
+    this.traffic = new Traffic(scene, physics, options.canWalk)
+    this.position.set(options.spawn[0], 0, options.spawn[1])
+    this.avatar.root.position.copy(this.position)
+    this.avatar.root.rotation.y = this.yaw + Math.PI
+    scene.add(this.avatar.root)
+    for (const light of this.headlights) { light.visible = false; scene.add(light, light.target) }
+    this.gun.position.set(0.20, 1.29, 0.51)
+    const barrel = new Mesh(gunGeometry, gunMaterial)
+    barrel.scale.set(0.065, 0.09, 0.29)
+    const grip = new Mesh(gunGeometry, gunMaterial)
+    grip.position.set(0, -0.06, -0.055)
+    grip.scale.set(0.057, 0.14, 0.08)
+    this.flash.position.z = 0.19
+    this.flash.visible = false
+    this.gun.add(barrel, grip, this.flash)
+    this.gun.visible = false
+    this.avatar.root.add(this.gun)
+    this.physics.stream(this.position.x, this.position.z)
+    this.setRoads(options.roads ?? [])
+    this.bindControls()
+  }
+  get status() {
+    const nearby = this.traffic.nearest(this.position)
+    const interaction = this.boarding ? 'Abriendo puerta…' : this.driving ? 'E · Bajar' : nearby ? 'E · Subir al ' + nearby.model.spec.name.toLowerCase() : ''
+    return { health: Math.ceil(this.health), armor: Math.ceil(this.armor), speed: Math.round(this.runSpeed * 3.6),
+      vehicle: this.driving?.model.spec.name ?? '', radio: this.sound.radio, weapon: weapons[this.weapon], interaction }
+  }
+  setRoads(roads: Point[][]) { this.traffic.seed(roads, this.options.spawn) }
+  setNight(night: boolean) { this.night = night }
+  private updateHeadlights() {
+    let closest: StreetCar | undefined
+    let distance = 70 ** 2
+    if (this.night) for (const car of this.traffic.cars) {
+      if (!car.lane || car === this.driving) continue
+      const d = car.model.root.position.distanceToSquared(this.camera.position)
+      if (d < distance) { closest = car; distance = d }
+    }
+    const lit = [this.driving, closest]
+    for (let i = 0; i < this.headlights.length; i++) {
+      const light = this.headlights[i], car = lit[i]
+      light.visible = this.night && !!car && !car.rolled
+      if (!light.visible || !car) continue
+      const { root, spec } = car.model
+      light.position.set(0, 0.79, spec.l / 2 + 0.08).applyQuaternion(root.quaternion).add(root.position)
+      light.target.position.set(0, -0.85, 12).applyQuaternion(root.quaternion).add(light.position)
+    }
+  }
+  setActive(value: boolean) {
+    if (this.active === value) return
+    this.active = value
+    this.held.clear()
+    this.guarding = this.dragging = this.firing = false
+    this.cameraSet = false
+    this.sound.pause(!value)
+  }
+  teleport(x: number, z: number) {
+    this.boarding = undefined
+    if (this.driving) this.exitCar()
+    this.position.set(x, 0, z)
+    this.avatar.root.position.copy(this.position)
+    this.velocityY = 0
+    this.cameraSet = false
+    this.physics.stream(x, z)
+  }
+  damage(amount: number) {
+    if (this.dodge > 0 || amount <= 0) return
+    const damage = amount * (this.guarding && !this.driving ? 0.25 : 1)
+    const absorbed = Math.min(damage, this.armor)
+    this.armor -= absorbed
+    this.health = Math.max(0, this.health - damage + absorbed)
+    if (this.health === 0) {
+      this.health = 100
+      this.teleport(...this.options.spawn)
+      this.options.onMessage?.('De vuelta en el parque')
+    }
+  }
+  upsertAgent(id: string, x: number, z: number, heading: number, kind: AgentKind = 'pedestrian') { this.cast.upsert(id, x, z, heading, kind) }
+  removeAgent(id: string) { this.cast.remove(id) }
+  private bindControls() {
+    const opts = { signal: this.events.signal }
+    const captured = (e: KeyboardEvent) => this.active && gameKeys.has(e.code) &&
+      !((e.target as HTMLElement | null)?.closest?.('input, select, textarea, [contenteditable="true"]'))
+    window.addEventListener('keydown', e => {
+      if (!captured(e)) return
+      e.preventDefault()
+      this.held.add(e.code)
+      if (e.repeat) return
+      this.sound.unlock()
+      if (e.code === 'KeyE') this.enterOrLeave()
+      if (e.code === 'KeyR' && this.driving) {
+        const station = this.sound.cycleRadio()
+        this.options.onMessage?.(station)
+      }
+      if (e.code === 'KeyQ' && !this.driving && this.cooldown <= 0) { this.dodge = 0.34; this.cooldown = 0.72 }
+      if (e.code === 'KeyX' && this.driving && !this.driving.rolled) {
+        const car = this.driving
+        car.physics.body.setEnabledRotations(true, true, true, true)
+        const rollAxis = forward.set(0, 0, 1).applyQuaternion(car.model.root.quaternion)
+        car.physics.body.setAngvel({ x: rollAxis.x * 5.8, y: 0, z: rollAxis.z * 5.8 }, true)
+        car.physics.body.applyImpulse({ x: 0, y: car.physics.body.mass() * 2.2, z: 0 }, true)
+      }
+      if (e.code === 'Space' && !this.driving && this.position.y <= 0.015) this.velocityY = 5
+      if (e.code.startsWith('Digit')) {
+        this.weapon = Number(e.code.slice(5)) - 1
+        this.gun.visible = this.weapon > 0
+        this.gun.scale.z = [1, 1, 2, 1.5][this.weapon]
+      }
+    }, opts)
+    window.addEventListener('keyup', e => { this.held.delete(e.code) }, opts)
+    window.addEventListener('blur', () => { this.held.clear(); this.guarding = this.dragging = this.firing = false }, opts)
+    this.canvas.addEventListener('contextmenu', e => { if (this.active) e.preventDefault() }, opts)
+    this.canvas.addEventListener('pointerdown', e => {
+      if (!this.active) return
+      this.sound.unlock()
+      this.canvas.setPointerCapture(e.pointerId)
+      this.pointerX = e.clientX; this.pointerY = e.clientY
+      this.dragging = true; this.dragged = 0
+      if (e.button === 2) this.guarding = true
+      if (e.button === 0 && this.weapon === 3) this.firing = true
+    }, opts)
+    this.canvas.addEventListener('pointermove', e => {
+      if (!this.active || (!this.dragging && document.pointerLockElement !== this.canvas)) return
+      const locked = document.pointerLockElement === this.canvas
+      const dx = locked ? e.movementX : e.clientX - this.pointerX, dy = locked ? e.movementY : e.clientY - this.pointerY
+      this.pointerX = e.clientX; this.pointerY = e.clientY
+      this.dragged += Math.abs(dx) + Math.abs(dy)
+      this.yaw -= dx * 0.005
+      this.pitch = Math.max(-0.10, Math.min(1.05, this.pitch + dy * 0.004))
+      this.lastTurn = this.clock
+    }, opts)
+    this.canvas.addEventListener('pointerup', e => {
+      if (!this.active) return
+      if (e.button === 0 && this.dragged < 5 && this.weapon !== 3) this.attack()
+      this.dragging = this.firing = this.guarding = false
+      if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId)
+    }, opts)
+    this.canvas.addEventListener('pointercancel', () => { this.dragging = this.firing = this.guarding = false }, opts)
+    this.canvas.addEventListener('wheel', e => {
+      if (!this.active) return
+      e.preventDefault()
+      this.zoom = Math.max(2.2, Math.min(9, this.zoom + e.deltaY * 0.008))
+    }, { ...opts, passive: false })
+  }
+  private enterOrLeave() {
+    if (this.boarding) return
+    if (this.driving) { this.exitCar(); return }
+    const car = this.traffic.nearest(this.position)
+    if (!car) { this.options.onMessage?.('Acércate a un vehículo detenido'); return }
+    car.lane = undefined
+    this.boarding = { car, timer: 0.5 }
+    this.avatar.root.rotation.y = Math.atan2(car.model.root.position.x - this.position.x, car.model.root.position.z - this.position.z)
+  }
+  private takeCar(car: StreetCar) {
+    const occupied = car.occupied
+    this.driving = car
+    this.physics.drive(car.physics, car.model)
+    this.avatar.root.visible = car.model.wheels.length === 2
+    if (this.avatar.root.visible) this.avatar.ride()
+    car.driver?.removeFromParent()
+    this.sound.setVehicle(car.model.root)
+    if (occupied) {
+      const id = 'conductor-' + ++this.driverIndex
+      const { x, z } = this.door(car)
+      this.cast.upsert(id, x, z, Math.PI + car.model.root.rotation.y, 'pedestrian')
+      this.options.onDriverFlee?.(id, x, z)
+    }
+    car.occupied = false
+    this.options.onCrime?.(occupied ? 2 : 1)
+    this.options.onMessage?.(occupied ? 'El conductor pide ayuda' : car.model.spec.name)
+    forward.copy(normalZ).applyQuaternion(car.model.root.quaternion)
+    this.yaw = Math.atan2(forward.x, forward.z) + Math.PI
+    this.lastTurn = this.clock
+    this.boarding = undefined
+    this.cameraSet = false
+  }
+  private door(car: StreetCar) {
+    const p = car.model.root.position
+    const yaw = car.model.root.rotation.y
+    for (const distance of [car.model.spec.w * 0.5 + 0.9, 3.3, 4.3]) {
+      for (const offset of [0, Math.PI, Math.PI * 0.5, -Math.PI * 0.5]) {
+        const x = p.x + Math.cos(yaw + offset) * distance, z = p.z - Math.sin(yaw + offset) * distance
+        if (this.options.canWalk(x, z)) return { x, z }
+      }
+    }
+    return { x: p.x, z: p.z }
+  }
+  private exitCar() {
+    const car = this.driving!
+    const exit = this.door(car)
+    this.position.set(exit.x, 0, exit.z)
+    this.avatar.root.visible = true
+    this.avatar.root.position.copy(this.position)
+    this.sound.setVehicle()
+    this.driving = undefined
+    this.cameraSet = false
+    this.runSpeed = 0
+  }
+  private attack() {
+    if (this.driving || this.boarding || this.cooldown > 0) return
+    const shot = this.weapon > 0
+    this.attackTime = 0.28
+    this.combo = this.comboTimeout > 0 ? (this.combo + 1) % 3 : 0
+    this.comboTimeout = 1
+    this.cooldown = [this.combo === 2 ? 0.52 : 0.29, 0.27, 0.71, 0.11][this.weapon]
+    this.sound.impact(this.avatar.root, shot)
+    if (shot) {
+      this.options.onCrime?.(1)
+      this.avatar.root.rotation.y = this.yaw + Math.PI
+      this.flash.visible = true
+      this.camera.getWorldDirection(view)
+      const sight = this.physics.ray(this.camera.position, view, 90)
+      aim.copy(view).multiplyScalar(sight?.timeOfImpact ?? 90).add(this.camera.position)
+      this.flash.getWorldPosition(origin)
+      view.copy(aim).sub(origin).normalize()
+      this.hitSurface(origin, view, this.weapon === 2 ? 27 : 90)
+      if (this.weapon === 2) {
+        const lateral = axis.crossVectors(view, vertical).normalize()
+        for (let i = 0; i < 5; i++) {
+          const arc = i * Math.PI * 2 / 5 + this.combo
+          const direction = aim.copy(view).addScaledVector(lateral, Math.cos(arc) * 0.038)
+            .addScaledVector(vertical, Math.sin(arc) * 0.038).normalize()
+          this.hitSurface(origin, direction, 27)
+        }
+      }
+      this.pitch = Math.min(1, this.pitch + 0.014 * this.weapon)
+    } else {
+      view.set(0, 0, 1).applyQuaternion(this.avatar.root.quaternion)
+      origin.copy(this.position); origin.y += 1.06
+      const hit = this.physics.ray(origin, view, this.combo === 2 ? 2.15 : 1.75)
+      if (hit?.collider.isSensor()) { this.cast.strike(hit.collider.handle, view); this.options.onCrime?.(1) }
+    }
+  }
+  private hitSurface(from: Vector3, direction: Vector3, reach: number) {
+    const hit = this.physics.ray(from, direction, reach)
+    if (!hit) return
+    this.cast.strike(hit.collider.handle, direction)
+    if (hit.collider.isSensor()) return
+    const mark = this.marks.length < 36 ? new Mesh(markGeometry, markMaterial) : this.marks[this.marksCursor++ % 36]
+    if (!mark.parent) { this.marks.push(mark); this.scene.add(mark) }
+    mark.position.copy(direction).multiplyScalar(hit.timeOfImpact).add(from).addScaledVector(hit.normal, 0.008)
+    mark.quaternion.setFromUnitVectors(normalZ, forward.copy(hit.normal))
+  }
+  private walk(dt: number) {
+    const sideways = Number(this.held.has('KeyD') || this.held.has('ArrowRight')) - Number(this.held.has('KeyA') || this.held.has('ArrowLeft'))
+    const ahead = Number(this.held.has('KeyW') || this.held.has('ArrowUp')) - Number(this.held.has('KeyS') || this.held.has('ArrowDown'))
+    const crouch = this.held.has('ControlLeft') || this.held.has('ControlRight')
+    const sprint = this.held.has('ShiftLeft') || this.held.has('ShiftRight')
+    const speed = this.dodge > 0 ? 8.1 : crouch || this.guarding ? 1.3 : sprint ? 5.5 : 2.55
+    axis.set(Math.cos(this.yaw) * sideways - Math.sin(this.yaw) * ahead, 0, -Math.sin(this.yaw) * sideways - Math.cos(this.yaw) * ahead)
+    if (this.dodge > 0 && axis.lengthSq() === 0) axis.set(1, 0, 0).applyAxisAngle(vertical, this.yaw)
+    if (this.boarding) axis.set(0, 0, 0)
+    this.runSpeed = axis.lengthSq() ? speed : 0
+    if (this.runSpeed) {
+      axis.normalize()
+      const p = this.position
+      origin.copy(p); origin.y += 0.83
+      const near = this.physics.ray(origin, axis, 0.34 + speed * dt, undefined, false)
+      if (!near) {
+        const dx = speed * dt * axis.x, dz = speed * dt * axis.z
+        if (this.options.canWalk(p.x + dx, p.z)) p.x += dx
+        if (this.options.canWalk(p.x, p.z + dz)) p.z += dz
+      }
+      rotation.setFromAxisAngle(vertical, Math.atan2(axis.x, axis.z))
+      this.avatar.root.quaternion.slerp(rotation, 1 - Math.exp(-dt * 15))
+    }
+    this.velocityY -= 12.7 * dt
+    this.position.y = Math.max(0, this.position.y + this.velocityY * dt)
+    if (this.position.y === 0) this.velocityY = 0
+    this.avatar.root.position.copy(this.position)
+    this.avatar.animate(dt, this.runSpeed, crouch || this.dodge > 0, this.guarding || this.weapon > 0,
+      this.boarding ? Math.sin(this.boarding.timer * Math.PI * 2) : this.attackTime / 0.28, this.combo)
+  }
+  private updateCamera(dt: number) {
+    const car = this.driving
+    if (car && this.runSpeed > 2 && this.clock - this.lastTurn > 1 && !this.dragging) {
+      forward.set(0, 0, 1).applyQuaternion(car.model.root.quaternion)
+      const desired = Math.atan2(forward.x, forward.z) + Math.PI
+      this.yaw += Math.atan2(Math.sin(desired - this.yaw), Math.cos(desired - this.yaw)) * (1 - Math.exp(-dt * 2.1))
+    }
+    target.copy(this.position)
+    target.y += car ? car.model.spec.h * 0.67 : 1.36
+    const distance = this.zoom + (car ? car.model.spec.l * 0.68 : 0)
+    view.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
+    const hit = this.physics.ray(target, view, distance + 0.15, car?.physics.collider, false)
+    const actual = hit ? Math.max(0.38, Math.min(distance, hit.timeOfImpact - 0.18)) : distance
+    origin.copy(target).addScaledVector(view, actual)
+    origin.y = Math.max(0.3, origin.y)
+    if (!this.cameraSet || hit) this.camera.position.copy(origin)
+    else this.camera.position.lerp(origin, 1 - Math.exp(-dt * 16))
+    this.camera.lookAt(target)
+    this.cameraSet = true
+  }
+  update(elapsed: number) {
+    const dt = Math.max(0, Math.min(elapsed, 0.1))
+    this.cast.update(dt, this.camera.position)
+    for (const item of this.traffic.cars) item.model.root.visible = item.model.root.position.distanceToSquared(this.camera.position) < 410 ** 2
+    this.updateHeadlights()
+    if (!this.active) return
+    this.clock += dt
+    this.cooldown = Math.max(0, this.cooldown - dt)
+    this.attackTime = Math.max(0, this.attackTime - dt)
+    this.comboTimeout -= dt
+    this.dodge -= dt
+    this.flash.visible = this.weapon > 0 && this.attackTime > 0.238
+    if (this.firing && this.weapon === 3) this.attack()
+    if (this.boarding) {
+      this.boarding.timer -= dt
+      if (this.boarding.timer <= 0) this.takeCar(this.boarding.car)
+    }
+    if (!this.driving) this.walk(dt)
+    const car = this.driving
+    const gas = Number(this.held.has('KeyW') || this.held.has('ArrowUp')) - Number(this.held.has('KeyS') || this.held.has('ArrowDown'))
+    const turn = Number(this.held.has('KeyA') || this.held.has('ArrowLeft')) - Number(this.held.has('KeyD') || this.held.has('ArrowRight'))
+    this.steering += (turn - this.steering) * Math.min(1, dt * 8)
+    this.physics.stream(this.position.x, this.position.z)
+    this.traffic.tick(dt, this.position, car)
+    this.previousTime += dt
+    while (this.previousTime >= 1 / 60) {
+      for (const item of this.traffic.cars) {
+        if (item.physics.controller) this.physics.control(item.physics, item === car ? gas : 0, item === car ? this.steering : 0, item !== car || this.held.has('Space'))
+      }
+      this.physics.world.step()
+      this.previousTime -= 1 / 60
+    }
+    for (const item of this.traffic.cars) {
+      if (!item.physics.controller) continue
+      this.physics.syncCar(item.physics, item.model)
+      const velocity = item.physics.body.linvel()
+      const speed = Math.hypot(velocity.x, velocity.z)
+      if (item.previousSpeed - speed > 4.2) {
+        item.model.roof.scale.z = Math.max(0.91, item.model.roof.scale.z - 0.018)
+        if (item === car) this.damage(Math.min(16, item.previousSpeed - speed))
+      }
+      item.previousSpeed = speed
+      if (!item.rolled && axis.copy(vertical).applyQuaternion(item.model.root.quaternion).y < 0.24) {
+        item.rolled = true
+        this.options.onBlock?.(item.model.root.position.x, item.model.root.position.z)
+      }
+      if (item === this.driving) {
+        this.runSpeed = speed
+        this.position.copy(item.model.root.position)
+        if (this.avatar.root.visible) {
+          this.avatar.root.position.copy(item.model.root.position)
+          this.avatar.root.quaternion.copy(item.model.root.quaternion)
+        }
+      }
+    }
+    this.sound.update(this.runSpeed)
+    this.updateCamera(dt)
+  }
+  dispose() {
+    this.events.abort()
+    this.sound.dispose()
+    this.cast.dispose()
+    this.avatar.root.removeFromParent()
+    for (const car of this.traffic.cars) car.model.root.removeFromParent()
+    for (const mark of this.marks) mark.removeFromParent()
+    for (const light of this.headlights) { light.removeFromParent(); light.target.removeFromParent(); light.dispose() }
+    this.physics.dispose()
+  }
+}

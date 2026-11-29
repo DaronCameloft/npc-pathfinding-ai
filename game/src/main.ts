@@ -1,7 +1,8 @@
 import './ui/style.css'
 import { createCityView, type Quality } from './render/city-view'
 import { Survey } from './core/survey'
-import { POI, type Point } from './world/geography'
+import { POI } from './world/geography'
+import type { enterDistrict } from './gameplay/district'
 import { drawAtlas } from './ui/atlas'
 
 export const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
@@ -19,18 +20,27 @@ if(qualities.includes(params.get('calidad') as Quality))quality=params.get('cali
 
 async function boot(){
   const view=await createCityView(canvas,quality),survey=new Survey(view.camera,canvas)
-  let playing=false,place:keyof typeof POI='kennedy'
+  let playing=false,free=false,place:keyof typeof POI='kennedy'
+  let district:Awaited<ReturnType<typeof enterDistrict>>|undefined
+  const photo=params.get('foto')==='1'
+  if(photo)document.body.classList.add('photo')
   const supplied=params.get('lugar')
   if(supplied&&Object.hasOwn(POI,supplied))place=supplied as keyof typeof POI
   if(params.has('hora') && Number.isFinite(Number(params.get('hora'))))view.setHour(Number(params.get('hora')))
   function viewpoint(){
-    survey.aim(POI[place],place==='malecon'?[28,17,-32]:place==='larco'?[8,10,34]:[-30,14,32])
+    if(place==='malecon'){
+      survey.aim([POI[place][0]-80,POI[place][1]+7],[88,22,72])
+    }else survey.aim(POI[place],place==='larco'?[8,10,34]:[-30,14,32])
     el('place-cover').textContent=labels[place];el('place').textContent=labels[place]
     drawAtlas(el<HTMLCanvasElement>('atlas'),view.index,POI[place])
   }
   viewpoint()
+  function controls(){
+    survey.active=playing&&!dialog.open&&(free||!district)
+    district?.active(playing&&!dialog.open,free)
+  }
   function activate(value:boolean){
-    playing=value;survey.active=value&&!dialog.open
+    playing=value;controls()
     el('hud').hidden=!value;el('menu').hidden=value;el('open-menu').hidden=!value
     play.innerHTML='Volver al distrito <span aria-hidden="true">↗</span>'
     if(!value)viewpoint()
@@ -38,9 +48,9 @@ async function boot(){
   play.disabled=false
   play.onclick=()=>{activate(true);canvas.focus()}
   el('open-menu').onclick=()=>activate(false)
-  dialog.addEventListener('close',()=>{survey.active=playing})
+  dialog.addEventListener('close',controls)
   document.querySelectorAll<HTMLElement>('[data-dialog]').forEach(b=>b.onclick=()=>{
-    survey.active=false
+    survey.active=false;district?.active(false,free)
     const page=b.dataset.dialog
     if(page==='credits')panel('Créditos','<p>ArcadiaLabs · 1ACC0184 Complejidad Algorítmica, UPC 2026-20.</p><p>© OpenStreetMap contributors (ODbL). Asfalto de Rob Tuytel y cielo de Greg Zaal y Jarod Guest, Poly Haven (CC0).</p><p>Modelos, sonido y cartelería originales. Desarrollo asistido por OpenAI Codex.</p>')
     else if(page==='settings'){
@@ -48,14 +58,27 @@ async function boot(){
       const q=el<HTMLSelectElement>('quality'),h=el<HTMLInputElement>('hour'),spot=el<HTMLSelectElement>('spot')
       q.value=quality;q.onchange=()=>{quality=q.value as Quality;view.setQuality(quality);localStorage.setItem('lima-quality',quality)}
       h.value=String(view.getHour());h.oninput=()=>view.setHour(Number(h.value))
-      spot.value=place;spot.onchange=()=>{place=spot.value as keyof typeof POI;viewpoint()}
-    }else panel('Explorar Miraflores','<p>Recorre el distrito con cámara libre. Puedes saltar entre sus hitos desde Ajustes.</p>')
+      spot.value=place;spot.onchange=()=>{place=spot.value as keyof typeof POI;viewpoint();district?.teleport(POI[place])}
+    }else panel('Controles','<p>Usa WASD para moverte, Mayús para correr, Espacio para saltar y Ctrl para agacharte. Pulsa E junto a un vehículo para subir. V activa la cámara libre.</p>')
   })
-  el('engine').textContent='Ciudad cargada · cámara libre'
-  el('toggle-lab').hidden=true;el('hint').textContent='WASD · Moverte　 Q/E · Altura　 Arrastrar · Mirar'
-  addEventListener('keydown',e=>{if(e.key==='Escape'&&!dialog.open&&playing)activate(false)})
+  el('engine').textContent='Despertando el motor…'
+  el('toggle-lab').hidden=true
+  addEventListener('keydown',e=>{
+    if(dialog.open||e.repeat)return
+    if(e.key==='Escape'&&playing){activate(false);return}
+    if(!playing)return
+    if(e.code==='KeyV'){free=!free;if(free&&district)survey.aim(district.position,[0,9,16]);controls()}
+    if(e.code==='F3'||e.code==='F4'){
+      e.preventDefault();if(e.code==='F3')district?.toggleLab();else void district?.compare()
+    }
+  })
   let last=performance.now()
-  function frame(now:number){const dt=Math.min(.1,(now-last)/1000);last=now;survey.update(dt);view.render(dt);requestAnimationFrame(frame)}
+  function frame(now:number){const dt=Math.min(.1,(now-last)/1000);last=now
+    survey.update(dt);district?.update(dt);view.render(dt)
+    requestAnimationFrame(frame)}
   requestAnimationFrame(frame)
+  const {enterDistrict}=await import('./gameplay/district')
+  district=await enterDistrict(view,canvas,notice)
+  el('toggle-lab').hidden=false;controls()
 }
 boot().catch(e=>{el('engine').textContent='Error al abrir la ciudad · '+e.message;console.error(e)})
