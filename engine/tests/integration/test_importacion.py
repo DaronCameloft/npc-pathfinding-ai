@@ -51,10 +51,23 @@ class ImportacionTests(unittest.TestCase):
         self.assertEqual(informe['comprobacion']['correctos'], 1)
         self.assertEqual(self.repo.escenario('salas', 0).destino, (0, 8))
 
-    def test_scen_de_otro_mapa_se_rechaza_sin_guardar(self):
+    def test_scen_acepta_otro_nombre_en_el_sistema(self):
+        # El .scen dice «salas.map», pero el usuario puede llamarlo como quiera.
+        informe = importar_mapa(self.repo, 'Salas-2', MAPA, ESCENARIOS)
+        self.assertEqual(informe['origen_escenarios'], 'publicados')
+        self.assertEqual(self.repo.escenario('Salas-2', 0).mapa, 'Salas-2.map')
+        self.assertEqual(self.repo.escenario('Salas-2', 0).destino, (0, 8))
+
+    def test_scen_con_otras_dimensiones_se_rechaza_sin_guardar(self):
         with self.assertRaisesRegex(ValueError, 'no coinciden'):
-            importar_mapa(self.repo, 'otro', MAPA, ESCENARIOS)
+            importar_mapa(self.repo, 'otro', MAPA, ESCENARIOS.replace('\t9\t6\t', '\t9\t7\t'))
         self.assertNotIn('otro', self.repo.listar_mapas())
+
+    def test_scen_con_varios_mapas_se_rechaza(self):
+        mezcla = ESCENARIOS + '0\tsotano.map\t9\t6\t0\t0\t8\t0\t9.65685425\n'
+        with self.assertRaisesRegex(ValueError, 'varios mapas'):
+            importar_mapa(self.repo, 'salas', MAPA, mezcla)
+        self.assertNotIn('salas', self.repo.listar_mapas())
 
     def test_mapa_mal_formado_explica_el_problema(self):
         with self.assertRaisesRegex(ValueError, 'Se esperaban 6 filas'):
