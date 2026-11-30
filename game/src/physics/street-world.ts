@@ -5,7 +5,7 @@ import type { Group } from 'three/webgpu'
 
 type Library = typeof Rapier
 /** Procedural (actors/models.ts) and imported (actors/vehicles.ts) cars share this shape. */
-export type CarModel = { root: Group; roof: Group; wheels: Group[]; wheelPositions: [number, number, number][]; wheelRadius: number; spec: { name: string; w: number; l: number; h: number } }
+export type CarModel = { root: Group; roof: Group; wheels: Group[]; wheelPositions: [number, number, number][]; wheelRadius: number; spec: { name: string; w: number; l: number; h: number }; lod?: (far: boolean) => void }
 export type VehicleBody = { body: RigidBody; collider: Collider; controller?: DynamicRayCastVehicleController; offset: number }
 
 export async function createPhysics(canWalk: (x: number, z: number) => boolean) {

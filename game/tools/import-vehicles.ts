@@ -186,7 +186,7 @@ async function convert(dir: string, spec: Spec) {
     }
     for (const i of p.idx) lod.idx.push(base + i)
   }
-  const low = simplify(lod, 2500)
+  const low = simplify(lod, 7000, false)
   out.getRoot().listScenes()[0].addChild(out.createNode('lod').setMesh(out.createMesh('lod').addPrimitive(primitive(out, buffer, low, mats.opaque))))
   root.setExtras({ name: spec.name, w: +W.toFixed(3), l: L, h: +H.toFixed(3), wheelRadius: r, credit: spec.credit })
   // No quantisation: node transforms stay meaningful (wheel pivots, LOD geometry).
@@ -194,7 +194,7 @@ async function convert(dir: string, spec: Spec) {
   return { bytes, tris, W, H, wheels: Object.keys(parts).filter(k => k.startsWith('w')).map(k => parts[k].idx.length / 3) }
 }
 
-function simplify(p: Part, target: number): Part {
+function simplify(p: Part, target: number, sloppy = true): Part {
   // Weld identical positions/colours so the simplifier sees a connected mesh.
   const key = (i: number) => [0, 1, 2].map(k => Math.round(p.pos[i * 3 + k] * 2000)).join(',') + '|' + [0, 1, 2].map(k => Math.round(p.col[i * 3 + k] * 24)).join(',')
   const map = new Map<string, number>(), remap: number[] = [], pos: number[] = [], col: number[] = [], pbr: number[] = []
@@ -212,10 +212,14 @@ function simplify(p: Part, target: number): Part {
   if (idx.length / 3 > target) {
     const attrs = new Float32Array(col.length + pbr.length)
     for (let i = 0; i < col.length / 3; i++) attrs.set([col[i * 3], col[i * 3 + 1], col[i * 3 + 2], pbr[i * 3 + 2]], i * 4)
-    const [res] = MeshoptSimplifier.simplifyWithAttributes(idx, Float32Array.from(pos), 3, attrs.subarray(0, col.length / 3 * 4), 4, [.6, .6, .6, 2], null, target * 3, .02, [])
-    let reduced = res
-    if (reduced.length / 3 > target * 1.6) [reduced] = MeshoptSimplifier.simplifySloppy(reduced, Float32Array.from(pos), 3, null, target * 3, .02)
-    idx = Uint32Array.from(reduced)
+    // Relax the error bound step by step until the budget is met (LODs must not shred: no sloppy pass).
+    let reduced: Uint32Array = idx
+    for (const error of sloppy ? [.02] : [.08, .2, .5, 1]) {
+      ;[reduced] = MeshoptSimplifier.simplifyWithAttributes(idx, Float32Array.from(pos), 3, attrs.subarray(0, col.length / 3 * 4), 4, [.6, .6, .6, 2], null, target * 3, error, sloppy ? [] : ['Prune'])
+      if (reduced.length / 3 <= target * 1.3) break
+    }
+    if (sloppy && reduced.length / 3 > target * 1.6) [reduced] = MeshoptSimplifier.simplifySloppy(reduced, Float32Array.from(pos), 3, null, target * 3, .02)
+    idx = Uint32Array.from(reduced) as Uint32Array<ArrayBuffer>
   }
   // Keep only the vertices the simplified triangles still use.
   const used = new Map<number, number>(), P: number[] = [], C: number[] = [], R: number[] = [], I: number[] = []

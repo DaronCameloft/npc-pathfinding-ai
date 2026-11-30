@@ -81,7 +81,9 @@ export function makeHuman(look: Look): Person | undefined {
   let skeleton: Skeleton | undefined, height = 1.8
   model.traverse(o => {
     if (!(o instanceof Mesh)) return
-    o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false
+    // Bind-pose bounds padded for animation: frustum culling stays on without popping.
+    if (!o.geometry.userData.padded) { o.geometry.computeBoundingSphere(); o.geometry.boundingSphere!.radius *= 1.35; o.geometry.userData.padded = true }
+    o.castShadow = true; o.receiveShadow = true
     const mat = o.material as MeshStandardMaterial
     if (/Superhero/i.test(mat.name)) {
       o.geometry.computeBoundingBox(); height = o.geometry.boundingBox!.max.y
@@ -102,7 +104,7 @@ export function makeHuman(look: Look): Person | undefined {
       const mat = (mesh.material as MeshStandardMaterial).clone(); mat.color = new Color(look.hair); mesh.material = mat
       const mapped = o.skeleton.bones.map(b => bones.get(b.name) ?? b)
       mesh.bind(new Skeleton(mapped, o.skeleton.boneInverses), o.bindMatrix)
-      mesh.castShadow = true; mesh.frustumCulled = false
+      mesh.castShadow = true
       model.add(mesh)
     })
   }
@@ -126,3 +128,62 @@ export function makeHuman(look: Look): Person | undefined {
     },
   }
 }
+
+/** Natural ground speed (m/s) of each locomotion clip, used to sync playback and avoid foot sliding. */
+const GAIT = [
+  { clip: 'Walk_Loop', speed: 1.35, max: 2.9 },
+  { clip: 'Jog_Fwd_Loop', speed: 3.4, max: 5.2 },
+  { clip: 'Sprint_Loop', speed: 6, max: Infinity },
+] as const
+const IDLES = ['Idle_Loop', 'Idle_TalkingPhone_Loop', 'Idle_FoldArms_Loop', 'Idle_Talking_Loop', 'Idle_Loop']
+const PUNCHES = ['Punch_Jab', 'Punch_Cross', 'Melee_Hook']
+
+/**
+ * Drop-in replacement for actors/models.ts makePerson(): same `root`, `animate()` and `ride()`,
+ * driven by the animation library instead of rotating boxes.
+ */
+export function makeAnimatedPerson(seed: number, look = randomLook(seed), ambient = true) {
+  const person = makeHuman(look)
+  if (!person) return undefined
+  const idle = ambient ? IDLES[seed % IDLES.length] : 'Idle_Loop'
+  let state = '', punching = 0, lastPunch = 0, down = false, shadowsOn = true
+  let hand: Object3D | undefined
+  person.root.traverse(o => { if (o.name === 'hand_r') hand = o })
+  person.play(idle, 0)
+  person.mixer.update(Math.abs(Math.sin(seed)) * 3)
+  function to(name: string, timeScale = 1, fade = .22) {
+    const action = person!.play(name, fade)
+    if (action) action.timeScale = timeScale
+    state = name
+  }
+  return {
+    root: person.root, hand, look,
+    /** Same parameters as the procedural avatar plus weapon index and airborne flag. */
+    animate(dt: number, speed: number, crouch = false, guard = false, punch = 0, combo = 0, weapon = 0, air = false) {
+      if (down) { person.mixer.update(dt); return }
+      // A new punch starts when the attack timer jumps back up.
+      if (punch > lastPunch + .3 && weapon === 0) { person.play(PUNCHES[combo % 3], .08, true); punching = .45 }
+      if (punch > lastPunch + .3 && weapon > 0) { person.play('Pistol_Shoot', .05, true); punching = .3 }
+      lastPunch = punch
+      if (punching > 0) { punching -= dt; person.mixer.update(dt); return }
+      if (air) to('Jump_Loop', 1, .15)
+      else if (crouch) to(speed > .3 ? 'Crouch_Fwd_Loop' : 'Crouch_Idle_Loop', Math.max(.6, speed / 1.2))
+      else if (speed < .25) to(weapon > 0 && guard ? 'Pistol_Aim_Neutral' : weapon > 0 ? 'Pistol_Idle_Loop' : idle)
+      else {
+        const gait = GAIT.find(g => speed <= g.max)!
+        to(gait.clip, Math.max(.55, Math.min(1.7, speed / gait.speed)))
+      }
+      person.mixer.update(dt)
+      void state
+    },
+    ride() { to('Driving_Loop', 1, 0); person.mixer.update(.016) },
+    roll() { person.play('Roll', .05, true); punching = .7 },
+    /** Shadows only close to the camera (skinned shadow passes are expensive). */
+    shadows(on: boolean) { if (on !== shadowsOn) { shadowsOn = on; person.root.traverse(o => { if (o instanceof Mesh) o.castShadow = on }) } },
+    /** Knocked down (ragdoll replacement): plays the fall and stays on the ground. */
+    knock() { down = true; person.play('Death01', .1, true) },
+    getUp() { down = false; to('Idle_Loop', 1, .4) },
+    get down() { return down },
+  }
+}
+export type AnimatedPerson = NonNullable<ReturnType<typeof makeAnimatedPerson>>

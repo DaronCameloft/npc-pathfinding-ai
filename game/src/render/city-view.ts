@@ -7,6 +7,7 @@ import { buildLandmarks } from '../world/landmarks'
 import { buildVegetation } from '../world/vegetation'
 import { buildParked } from '../world/parked'
 import { loadVehicles, vehicleNight } from '../actors/vehicles'
+import { loadPeople } from '../actors/people'
 import { streamBuildings } from './chunks'
 import { dressAsphalt } from './asphalt'
 import type { cityPostFX } from './postfx'
@@ -33,7 +34,7 @@ export function cloudiness(hour:number){return .82-.42*smooth(10.5,14.5,hour)+.3
 
 export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='Medio') {
   const renderer=new WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance'})
-  const [,index]=await Promise.all([renderer.init(),loadCityIndex(),loadVehicles()])
+  const [,index]=await Promise.all([renderer.init(),loadCityIndex(),loadVehicles(),loadPeople().catch(e=>console.warn('Personajes no disponibles',e))])
   renderer.toneMapping=AgXToneMapping
   renderer.toneMappingExposure=1
   // Far plane at 1.1 km: past ~700 m the coastal haze hides everything anyway.

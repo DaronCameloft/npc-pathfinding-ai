@@ -89,5 +89,13 @@ export function importedCar(id: string, tint: string | number) {
   const order = wheels.map((w, i) => ({ w, p: wheelPositions[i] })).sort((a, b) => b.p[2] - a.p[2])
   for (const { w } of order) root.add(w)
   root.add(roof)
-  return { root, roof, wheels: order.map(o => o.w), wheelPositions: order.map(o => o.p), wheelRadius: spec.wheelRadius, spec }
+  // Distance LOD: one ~7k-triangle mesh replaces body and wheels far from the camera.
+  const low = proto.lod ? new Mesh(proto.lod, material) : undefined
+  if (low) { low.visible = false; low.castShadow = true; root.add(low) }
+  let far = false
+  const lod = (value: boolean) => {
+    if (!low || value === far) return
+    far = value; low.visible = value; roof.visible = !value; for (const w of wheels) w.visible = !value
+  }
+  return { root, roof, wheels: order.map(o => o.w), wheelPositions: order.map(o => o.p), wheelRadius: spec.wheelRadius, spec, lod }
 }

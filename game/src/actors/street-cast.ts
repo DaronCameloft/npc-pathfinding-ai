@@ -1,12 +1,13 @@
 import { Group, Object3D, Quaternion, Scene, Vector3 } from 'three/webgpu'
 import type { StreetPhysics } from '../physics/street-world'
 import { makePerson } from './models'
+import { makeAnimatedPerson, type AnimatedPerson } from './people'
 import { carInstance } from './traffic'
 
 export type AgentKind = 'pedestrian' | 'police' | 'traffic'
 type Hitbox = ReturnType<StreetPhysics['characterHitbox']>
 type Agent = {
-  root: Group; kind: AgentKind; person?: ReturnType<typeof makePerson>; hitbox: Hitbox
+  root: Group; kind: AgentKind; person?: ReturnType<typeof makePerson> | AnimatedPerson; hitbox: Hitbox; knocked?: number
   fall?: ReturnType<StreetPhysics['fall']>; target: Vector3; heading: number; speed: number
 }
 const up = new Vector3(0, 1, 0)
@@ -23,7 +24,7 @@ export class StreetCast {
     if (agent && agent.kind !== kind) { this.remove(id); agent = undefined }
     if (!agent) {
       const variant = [...id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0)
-      const person = kind === 'pedestrian' ? makePerson(variant) : undefined
+      const person = kind === 'pedestrian' ? makeAnimatedPerson(variant) ?? makePerson(variant) : undefined
       const root = person?.root ?? carInstance(kind === 'police' ? 2 : variant % 6, kind === 'police').root
       this.scene.add(root)
       root.position.set(x, 0, z)
@@ -40,7 +41,13 @@ export class StreetCast {
   }
   strike(handle: number, direction: Vector3) {
     const agent = this.byCollider.get(handle)
-    if (!agent?.person || agent.fall) return
+    if (!agent?.person || agent.fall || agent.knocked) return
+    if ('knock' in agent.person) {
+      // Animated characters play their fall and get up after a while.
+      agent.person.knock(); agent.knocked = 6; agent.hitbox.collider.setEnabled(false)
+      agent.root.position.addScaledVector(direction.clone().setY(0).normalize(), .6)
+      return
+    }
     const pos = agent.root.position
     agent.fall = this.physics.fall(pos.x, pos.z, direction)
     agent.fall.heading.copy(agent.root.quaternion)
@@ -49,6 +56,12 @@ export class StreetCast {
   update(dt: number, camera: Vector3) {
     for (const agent of this.agents.values()) {
       agent.root.visible = agent.target.distanceToSquared(camera) < (agent.person ? 210 : 410) ** 2
+      if (agent.knocked !== undefined && agent.person && 'getUp' in agent.person) {
+        agent.knocked -= dt
+        agent.person.animate(dt, 0)
+        if (agent.knocked > 0) continue
+        agent.knocked = undefined; agent.person.getUp(); agent.hitbox.collider.setEnabled(true)
+      }
       if (agent.fall && agent.person) {
         const f = agent.fall
         f.age += dt

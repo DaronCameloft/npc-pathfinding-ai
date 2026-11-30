@@ -169,6 +169,7 @@ export class Traffic {
 
   tick(dt: number, player: Vector3, driving?: StreetCar) {
     this.clock += dt
+    for (const car of this.cars) car.model.lod?.(car !== driving && car.model.root.position.distanceToSquared(player) > 70 ** 2)
     const active = this.cars.filter(c => c.lane && c !== driving)
     for (const car of active) {
       const lane = car.lane!, e = lane.edge, pos = car.model.root.position

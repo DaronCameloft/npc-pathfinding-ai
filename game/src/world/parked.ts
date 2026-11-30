@@ -40,12 +40,12 @@ function bake(type: number, paint: string) {
 }
 
 // Lima's kerbs: SUVs and pickups (imported models 6-10) with the odd combi.
-const MIX = [6, 6, 6, 7, 8, 10, 10, 9, 1]
+const MIX = [6, 6, 6, 6, 10, 10, 7, 8, 1]
 
 /** Static parked cars, instanced per vehicle type; returns the obstacles for collisions. */
 export function buildParked(spots: [number, number, number][], groundY: (x: number, z: number) => number) {
   const group = new Group(), dummy = new Object3D(), obstacles: Obstacle[] = []
-  const material = new MeshStandardMaterial({ vertexColors: true, roughness: .45, metalness: .35 })
+  const material = new MeshStandardMaterial({ vertexColors: true, roughness: .42, metalness: .1 })
   const byType = new Map<number, Matrix4[]>(), regionsList: { mesh: InstancedMesh; x: number; z: number }[] = []
   const variantPaint = (type: number, v: number) => PAINTS[(type * 3 + v * 4) % PAINTS.length]
   spots.forEach(([x, z, yaw], i) => {

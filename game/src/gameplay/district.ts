@@ -1,5 +1,6 @@
 import { Vector3, type Scene, type PerspectiveCamera } from 'three/webgpu'
 import { createStreetLife } from '../actors/street-life'
+import { Crowd } from '../actors/crowd'
 import { algorithms, api, queue, register, type Run } from '../nav/api-client'
 import { FOOT, ROAD, Grid } from '../nav/navgrid'
 import { Residents } from '../nav/residents'
@@ -17,6 +18,8 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
     onDriverFlee:(id,x,z)=>residents.flee(id,x,z)
   })
   const residents=new Residents(foot,road,life,notice)
+  // Ambient pedestrians on sidewalks and park paths (independent of the pathfinding engine).
+  const crowd=new Crowd(view.scene,view.index.roads)
   const status=(text:string)=>get('engine').textContent=text
   let connecting=false
   async function connect(){
@@ -91,7 +94,7 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
   function update(dt:number){
     life.setNight(view.getHour()<6||view.getHour()>18.3)
     if(active)residents.update(dt,[life.position.x,life.position.z])
-    life.update(dt);overlay.update(dt,residents.featured)
+    life.update(dt);crowd.update(dt,life.position,view.camera.position);overlay.update(dt,residents.featured)
     uiTime+=dt;if(uiTime<.25)return
     uiTime=0;lastPosition=[life.position.x,life.position.z]
     const h=view.getHour(),s=life.status
@@ -107,7 +110,7 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
     get('traffic-stats').textContent=queue.metrics.rate+' peticiones/s　·　'+queue.metrics.latency+' ms de media'
     if(residents.lastRepair.length)get('replan').textContent='Reexpansión · '+residents.lastRepair.map(p=>(algorithms[p.algoritmo]??p.algoritmo)+' '+p.metricas.nodos_expandidos+' celdas').join(' / ')
   }
-  return {life,residents,overlay,foot,road,toggleLab,compare,update,
+  return {life,residents,overlay,foot,road,crowd,toggleLab,compare,update,
     active(value:boolean,flight:boolean){active=value;free=flight;life.setActive(value&&!flight);if(!value){overlay.show(false);get('lab').hidden=true}},
     teleport(p:Point){life.teleport(...foot.snap(p))},get position(){return lastPosition}}
 }

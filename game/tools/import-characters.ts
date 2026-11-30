@@ -18,6 +18,7 @@ const CLIPS = [
   // UAL1 locomotion and combat
   'Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Jump_Start', 'Jump_Loop', 'Jump_Land',
   'Punch_Jab', 'Punch_Cross', 'Pistol_Idle_Loop', 'Pistol_Shoot', 'Pistol_Aim_Neutral', 'Roll', 'Hit_Chest', 'Hit_Head', 'Death01', 'Sitting_Idle_Loop', 'Driving_Loop',
+  'Idle_Talking_Loop', 'Walk_Formal_Loop', 'Sitting_Talking_Loop', 'Pistol_Reload', 'Interact',
   // UAL2 ambient and extra combat
   'Idle_TalkingPhone_Loop', 'Idle_FoldArms_Loop', 'Idle_No_Loop', 'Yes', 'Consume', 'Melee_Hook', 'Hit_Knockback', 'Walk_Carry_Loop', 'OverhandThrow',
 ]

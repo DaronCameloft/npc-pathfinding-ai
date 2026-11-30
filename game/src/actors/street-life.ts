@@ -3,6 +3,7 @@ import { BoxGeometry, CircleGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial
 import { StreetAudio } from '../core/audio'
 import { createPhysics, StreetPhysics } from '../physics/street-world'
 import { makePerson } from './models'
+import { makeAnimatedPerson } from './people'
 import { AgentKind, StreetCast } from './street-cast'
 import { Point, Road, StreetCar, Traffic } from './traffic'
 import type { Collider } from '@dimforge/rapier3d-compat'
@@ -41,7 +42,8 @@ export async function createStreetLife(scene: Scene, camera: PerspectiveCamera, 
   return new StreetLife(scene, camera, canvas, options, physics)
 }
 export class StreetLife {
-  private avatar = makePerson(0, true)
+  // The player: an animated library character (falls back to the procedural one if assets fail).
+  private avatar = makeAnimatedPerson(7, { body: 'male', top: '#1f4f5a', bottom: '#22252b', skin: '#c99a74', hair: '#1a1310', hairStyle: 0, sleeves: .62, shorts: false, skirt: false }, false) ?? makePerson(0, true)
   private sound: StreetAudio
   private cast: StreetCast
   private traffic: Traffic
@@ -107,7 +109,9 @@ export class StreetLife {
     this.flash.visible = false
     this.gun.add(barrel, grip, this.flash)
     this.gun.visible = false
-    this.avatar.root.add(this.gun)
+    const hand = 'hand' in this.avatar ? this.avatar.hand : undefined
+    if (hand) { this.gun.position.set(-.02, .07, .05); this.gun.rotation.set(0, Math.PI / 2, -Math.PI / 2); this.gun.scale.setScalar(.9); hand.add(this.gun) }
+    else this.avatar.root.add(this.gun)
     this.physics.addStatics(options.obstacles ?? [])
     this.physics.stream(this.position.x, this.position.z)
     this.setRoads(options.roads ?? [])
@@ -206,7 +210,7 @@ export class StreetLife {
         const station = this.sound.cycleRadio()
         this.options.onMessage?.(station)
       }
-      if (e.code === 'KeyQ' && !this.driving && this.cooldown <= 0) { this.dodge = 0.34; this.cooldown = 0.72 }
+      if (e.code === 'KeyQ' && !this.driving && this.cooldown <= 0) { this.dodge = 0.34; this.cooldown = 0.72; if ('roll' in this.avatar) this.avatar.roll() }
       if (e.code === 'KeyX' && this.driving && !this.driving.rolled) {
         const car = this.driving
         car.physics.body.setEnabledRotations(true, true, true, true)
@@ -402,8 +406,8 @@ export class StreetLife {
     this.position.y = Math.max(0, this.position.y + this.velocityY * dt)
     if (this.position.y === 0) this.velocityY = 0
     this.avatar.root.position.copy(this.position)
-    this.avatar.animate(dt, this.runSpeed, crouch || this.dodge > 0, this.guarding || this.weapon > 0,
-      this.boarding ? Math.sin(this.boarding.timer * Math.PI * 2) : this.attackTime / 0.28, this.combo)
+    this.avatar.animate(dt, this.runSpeed, crouch, this.guarding || this.weapon > 0,
+      this.boarding ? Math.sin(this.boarding.timer * Math.PI * 2) : this.attackTime / 0.28, this.combo, this.weapon, this.position.y > .05)
   }
   private updateCamera(dt: number) {
     const car = this.driving

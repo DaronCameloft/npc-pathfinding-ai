@@ -180,7 +180,7 @@ export function buildTerrain(index: CityIndex) {
       }
       // Kerbside parking: free side of one-way streets, outer lanes of wide two-way avenues.
       if (/^(residential|tertiary|secondary|unclassified|primary)/.test(road.kind) && (road.oneWay ? road.width >= 6 : road.width >= 9.5)) {
-        for (const s of road.oneWay ? [1] : [-1, 1]) for (let t = w0 + 6; t < w1 - 6; t += 5.8) {
+        for (const s of road.oneWay ? [1] : [-1, 1]) for (let t = w0 + 6; t < w1 - 6; t += 7.4) {
           if (hashed(t * 3.1 + travelled * 1.7 + s * 11 + (road.id ?? 0)) < .4) continue
           const off = s * (half - 1.05)
           parking.push([a[0] + ux * t + uz * off, a[1] + uz * t - ux * off, Math.atan2(ux, uz) + (s < 0 || road.oneWay ? 0 : Math.PI)])
