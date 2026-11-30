@@ -14,6 +14,8 @@ export interface Building {
 export interface City {
   roads: Road[]; buildings: Building[]; parks: Point[][]; cliffs: Point[][]; coast: Point[][]
   trees: Point[]; palms: Point[]; furniture: Point[]; lamps: Point[]; signals: Point[]; crossings: Point[]
+  /** Park trees (big ficus canopies), benches [x, z, yaw facing the path] and waste bins. */
+  parkTrees: Point[]; benches: [number, number, number][]; bins: Point[]
   beaches: Point[][]; pitches: Point[][]
 }
 
@@ -140,7 +142,7 @@ function kindOf(tags:Record<string,string>, floors:number) {
 export async function readCity():Promise<City> {
   const snapshot = JSON.parse(await readFile(new URL('../data/miraflores.osm.json',import.meta.url),'utf8')) as { elements: Element[] }
   const ghsl = JSON.parse(await readFile(new URL('../data/ghsl-heights.json',import.meta.url),'utf8').catch(()=>'{}')) as Record<string,number>
-  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[] }
+  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[], parkTrees:[], benches:[], bins:[] }
   const included = new Set<number>()
   for(const el of snapshot.elements) if(el.type==='relation' && el.tags?.building) {
     for(const m of el.members||[]) if(m.role==='outer') included.add(m.ref)
@@ -158,6 +160,7 @@ export async function readCity():Promise<City> {
       if(t.highway==='crossing' || t.crossing) city.crossings.push(p)
       if(t.highway==='street_lamp') city.lamps.push(p)
       if(t.amenity==='bench') city.furniture.push(p)
+      if(t.amenity==='waste_basket') city.bins.push(p)
       if(t.shop || ['restaurant','cafe','bar','fast_food','bank','pharmacy','ice_cream','pub'].includes(t.amenity)) shopNodes.push(p)
       continue
     }
@@ -234,5 +237,38 @@ export async function readCity():Promise<City> {
     city.buildings.push({ ring, holes, height:Math.round(height*10)/10, base: roofOnly ? Math.max(2.6, height-.7) : 0,
       floors, style:Math.floor(hash(el.id,5)*8), id:el.id, kind, shop, name:t.name, estimated })
   }
-  return city
+  // --- Park dressing ---------------------------------------------------------------------
+  const paths = new Segments(20), pathList: [Point, Point][] = []
+  for (const r of city.roads) if (!r.drive) for (let i=1;i<r.points.length;i++) { paths.add(r.points[i-1], r.points[i]); pathList.push([r.points[i-1], r.points[i]]) }
+  const inPark = (p: Point) => city.parks.some(ring => pointInRing(p, ring))
+  // Trees inside parks are the big canopies (mostly ficus) seen in Kennedy or the Malecón.
+  city.trees = city.trees.filter(p => { if (inPark(p)) { city.parkTrees.push(p); return false } return true })
+  // Parks with few mapped trees get a natural fill that keeps clear of paths and lawns' centres.
+  for (const ring of city.parks) {
+    const a = area(ring)
+    if (a < 600) continue
+    const have = city.parkTrees.filter(p => pointInRing(p, ring)).length
+    const want = Math.floor(a / 260)
+    if (have >= want) continue
+    const xs = ring.map(p => p[0]), zs = ring.map(p => p[1])
+    let added = 0
+    for (let k = 0; k < want * 6 && have + added < want; k++) {
+      const id = Math.round(xs[0] * 13 + zs[0] * 7) + k
+      const p: Point = [Math.min(...xs) + hash(id, 21) * (Math.max(...xs) - Math.min(...xs)), Math.min(...zs) + hash(id, 22) * (Math.max(...zs) - Math.min(...zs))]
+      if (!pointInRing(p, ring) || paths.distance(p, 8) < 3.2) continue
+      if (city.parkTrees.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 9)) continue
+      city.parkTrees.push([Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]); added++
+    }
+  }
+  // Benches face the nearest path; the yaw rotates the seat's front (+z) towards it.
+  for (const b of city.furniture) {
+    let best = Infinity, dir: Point = [0, 1]
+    for (const [a, c2] of pathList) {
+      if (Math.abs(a[0] - b[0]) > 30 || Math.abs(a[1] - b[1]) > 30) continue
+      const dx = c2[0] - a[0], dz = c2[1] - a[1], t = Math.max(0, Math.min(1, ((b[0] - a[0]) * dx + (b[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)))
+      const px = a[0] + dx * t - b[0], pz = a[1] + dz * t - b[1], d = Math.hypot(px, pz)
+      if (d < best) { best = d; dir = d > .05 ? [px / d, pz / d] : [-dz, dx] }
+    }
+    city.benches.push([b[0], b[1], Math.round(Math.atan2(dir[0], dir[1]) * 1000) / 1000])
+  }  return city
 }

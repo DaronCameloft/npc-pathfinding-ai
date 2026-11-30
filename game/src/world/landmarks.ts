@@ -43,11 +43,6 @@ export function buildLandmarks(index:CityIndex, edge:(x:number)=>number) {
     shapes.put(cone,metal,x,4.99,z,.5,.36,.5,modern?'#5b6868':ink)
     C(x,5.22,z,.04,.19,ink)
   }
-  for(let i=0;i<index.furniture.length;i++){
-    const [x,z]=index.furniture[i]
-    if(i%3===0)bench(x,z,i*.8)
-    else lantern(x,z,i%3===2)
-  }
   for (let i=0;i<index.signals.length;i++){
     const [x,z]=index.signals[i]
     C(x,2.6,z,.09,5.2,'#6e716d')
@@ -81,38 +76,8 @@ export function buildLandmarks(index:CityIndex, edge:(x:number)=>number) {
   oval(0,10,3.2,1.18,1.18,.1,ink)
   shapes.put(fullRing,plain,cx-3.42,10,cz,1.33,1.33,1.2,stone,-Math.PI/2)
   for(let i=0;i<3;i++)facade(0,.12+i*.15,6-i*.8,27-i*.65,.23,5-i*.8,stone)
-  // Park rotunda and semicircular audience tiers.
+  // Park furniture now comes from OSM (world/parks.ts); only the cats of Kennedy stay here.
   const [kx,kz]=POI.kennedy
-  for(let i=0;i<4;i++) {
-    const r=5.5+i*1.14
-    for(let k=0;k<23;k++) {
-      const a=Math.PI*(.03+.94*k/22)
-      B(kx-16+Math.cos(a)*r,.19+i*.21,kz-22+Math.sin(a)*r,1.37,.36+i*.36,1.06,'#b69c84',-a-Math.PI/2)
-    }
-  }
-  C(kx-16,.12,kz-22,5.1,.24,'#d6bf9f')
-  for(let i=0;i<10;i++){
-    const a=i*.628
-    bench(kx+Math.sin(a)*13,kz+Math.cos(a)*13,a)
-    if(i%2===0)lantern(kx+Math.sin(a)*16,kz+Math.cos(a)*16)
-  }
-  plaque(group,'PARQUE KENNEDY','#294b45','#f6e4ba',kx+9,1.57,kz+11,4.8,.35)
-  for(const x of [kx+6.8,kx+11.2])B(x,.78,kz+11,.13,1.55,.13,bronze)
-  // Striped café awnings, lamps and terraces.
-  const shops=['Café Malecón 7','Taller Jacarandá','Bodega La Esquina','Casa Bruma']
-  for(let i=0;i<4;i++) {
-    const [x,z]=i<2?POI.pizzas:POI.larco
-    const px=x+(i%2)*11,pz=z+5.4
-    for(let j=0;j<12;j++)shapes.put(box,plain,px-3.8+j*.68,3.0,pz,.68,.13,2.0,j%2?'#ead7ae':'#ac705d',0,0,-.11)
-    plaque(group,shops[i],'#344541','#fae7bf',px,3.72,pz-.65,8)
-    for(let k=-1;k<=1;k++) {
-      const tx=px+k*3.4,tz=pz+2.1
-      C(tx,.92,tz,.72,.12,'#a58059');C(tx,.46,tz,.09,.92,ink)
-      shapes.put(canopy,plain,tx,2.37,tz,1.38,.53,1.38,'#cf9f77')
-      C(tx,1.5,tz,.035,1.9,ink)
-      for(const s of [-1,1])B(tx+s*.85,.46,tz,.42,.12,.43,bronze)
-    }
-  }
   // Stepped adobe archaeology; abstract landscape silhouette with recessed corners.
   const [hx,hz]=POI.huaca
   for(let i=0;i<9;i++) {

@@ -35,7 +35,7 @@ async function boot(){
   function viewpoint(){
     if(place==='malecon'){
       survey.aim([POI[place][0]-80,POI[place][1]+7],[88,22,72])
-    }else survey.aim(POI[place],place==='larco'?[8,10,34]:[-30,14,32])
+    }else survey.aim(POI[place],place==='larco'?[8,10,34]:place==='kennedy'?[-42,30,46]:[-30,14,32])
     el('place-cover').textContent=labels[place];el('place').textContent=labels[place]
     drawAtlas(el<HTMLCanvasElement>('atlas'),view.index,POI[place])
   }

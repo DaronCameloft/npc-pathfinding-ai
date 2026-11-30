@@ -6,6 +6,7 @@ import { buildTerrain } from '../world/streets'
 import { buildLandmarks } from '../world/landmarks'
 import { buildVegetation } from '../world/vegetation'
 import { buildParked } from '../world/parked'
+import { buildParks } from '../world/parks'
 import { loadVehicles, vehicleNight } from '../actors/vehicles'
 import { loadPeople } from '../actors/people'
 import { streamBuildings } from './chunks'
@@ -51,10 +52,11 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   sun.shadow.normalBias=.08;sun.shadow.bias=-.0002
   scene.add(sky,sun,sun.target,hemi)
   const terrain=buildTerrain(index),landmarks=buildLandmarks(index,terrain.edge),buildings=streamBuildings(index)
-  terrain.lights(landmarks.lamps)
-  const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY)
+  const parks=buildParks(index,terrain.groundY)
+  terrain.lights([...landmarks.lamps,...parks.lamps])
+  const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY,index.parkTrees??[])
   const parked=buildParked(terrain.parking,terrain.groundY)
-  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group)
+  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group)
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)

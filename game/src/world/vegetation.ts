@@ -118,6 +118,7 @@ function leafMaterial() {
   const base = mix(vec3(.07, .14, .04), vec3(.15, .22, .06), tint)
   m.colorNode = vec4(base.mul(clumps.mul(.55).add(.6)).mul(light).mul(ao), 1)
   m.roughnessNode = float(.85)
+  m.opacityNode = nearFade; m.alphaTest = .5
   return m
 }
 function cardMaterial() {
@@ -160,7 +161,7 @@ function frondMaterial() {
 }
 
 /** Instanced trees and palms, batched per 400 m region so each region is frustum-culled. */
-export function buildVegetation(trees: Point[], palms: Point[], groundY: (x: number, z: number) => number) {
+export function buildVegetation(trees: Point[], palms: Point[], groundY: (x: number, z: number) => number, parkTrees: Point[] = []) {
   const group = new Group(), dummy = new Object3D()
   const canopies = [canopy(1), canopy(2), canopy(3)]
   const near = new Set<BufferGeometry>(canopies.map(c => c.cards))
@@ -179,7 +180,7 @@ export function buildVegetation(trees: Point[], palms: Point[], groundY: (x: num
   }
   trees.forEach(([x, z], i) => {
     const r = noise3(x, z, 1), y = groundY(x, z)
-    const h = 4.2 + r * 3.4, spread = 2.4 + r * 1.6 + noise3(x, z, 2) * .8
+    const h = 5.5 + r * 3.5, spread = 2.9 + r * 1.8 + noise3(x, z, 2) * .9
     put(trunk, mats.bark, x, y, z, [.24 + r * .12, h * .62, .24 + r * .12])
     put(trunk, mats.bark, x, y + h * .45, z, [.1, h * .35, .1], r * 6, .55)
     put(trunk, mats.bark, x, y + h * .5, z, [.09, h * .3, .09], r * 6 + 2.4, -.5)
@@ -187,8 +188,20 @@ export function buildVegetation(trees: Point[], palms: Point[], groundY: (x: num
     put(shape.core, mats.leaf, x, y + h * .78, z, scale, r * 6.3)
     put(shape.cards, mats.card, x, y + h * .78, z, scale, r * 6.3)
   })
-  palms.forEach(([x, z]) => {
-    const r = noise3(x, z, 3), y = groundY(x, z), h = 7 + r * 7
+  // Park trees: big ficus domes (Kennedy, Malecón) with heavy trunks and spreading limbs; some tall palms.
+  const tallPalms: Point[] = []
+  parkTrees.forEach(([x, z], i) => {
+    const r = noise3(x, z, 5), y = groundY(x, z)
+    if (r < .2) { tallPalms.push([x, z]); return }
+    const h = 9.5 + r * 5.5, spread = 5.2 + noise3(x, z, 6) * 2.6, trunkR = .38 + r * .22
+    put(trunk, mats.bark, x, y, z, [trunkR, h * .5, trunkR])
+    for (let k = 0; k < 3; k++) put(trunk, mats.bark, x, y + h * .38, z, [trunkR * .5, h * .38, trunkR * .5], r * 6 + k * 2.1, .62 + noise3(x, z, k) * .2)
+    const shape = canopies[i % 3], scale = [spread, spread * (.62 + r * .12), spread]
+    put(shape.core, mats.leaf, x, y + h * .74, z, scale, r * 6.3)
+    put(shape.cards, mats.card, x, y + h * .74, z, scale, r * 6.3)
+  })
+  ;[...palms, ...tallPalms].forEach(([x, z], i) => {
+    const r = noise3(x, z, 3), y = groundY(x, z), h = (i >= palms.length ? 12 : 7) + r * 7
     const lean = (noise3(x, z, 4) - .5) * .12
     put(palmTrunk, mats.palm, x, y, z, [.24 + r * .08, h, .24 + r * .08], r * 6, lean)
     const tx = x + Math.sin(r * 6) * Math.sin(lean) * h, tz = z + Math.cos(r * 6) * Math.sin(lean) * h

@@ -30,7 +30,7 @@ for(const b of city.buildings) polygon(b.ring,i=>{walk[i]=solid;drive[i]=solid},
 for(const [pt,rx,rz] of [[POI.huaca,24,50],[POI.iglesia,11,22]] as [Point,number,number][]) {
   visit([pt],Math.max(rx,rz),([x,z])=>Math.abs(x-pt[0])<rx&&Math.abs(z-pt[1])<rz,i=>{walk[i]=solid;drive[i]=solid})
 }
-for(const [x,z] of [...city.trees,...city.palms,...city.furniture,...city.lamps,...city.signals]){
+for(const [x,z] of [...city.trees,...city.parkTrees,...city.palms,...city.furniture,...city.bins,...city.lamps,...city.signals]){
   const [r,c]=mundoACelda(x,z)
   if(r<0||r>=GRID.height||c<0||c>=GRID.width) continue
   const i=r*GRID.width+c
