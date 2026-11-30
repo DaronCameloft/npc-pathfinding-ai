@@ -1,8 +1,8 @@
-import { Color, MeshStandardNodeMaterial } from 'three/webgpu'
+import { CanvasTexture, Color, MeshStandardNodeMaterial, SRGBColorSpace } from 'three/webgpu'
 import { noise2 } from './noise'
 import {
   abs, attribute, dot, float, floor, fract, fwidth, max, min, mix, normalWorld, positionWorld, vec3 as v3,
-  int, select, sin, smoothstep, step, uniform, uniformArray, uv, vec2, vec3, vec4,
+  int, select, sin, smoothstep, step, texture, uniform, uniformArray, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 
 // TSL nodes are dynamically typed; a loose alias keeps the shader readable.
@@ -14,6 +14,18 @@ export const WALLS = ['#e6e1d6', '#d6ccbb', '#b9bcba', '#dfcfae', '#a85f47', '#c
 const SIGNS = ['#b8262a', '#f2c230', '#1f6f52', '#204a8a', '#f4f1ea', '#e0672a', '#5b2c6f', '#2b2b2b']
 
 const night: N = uniform(0)
+
+/** Shop-sign words typical of Lima's streets, drawn once into a 16-row alpha atlas. */
+const WORDS = ['FARMACIA', 'BODEGA', 'CHIFA', 'POLLERÍA', 'CEVICHERÍA', 'PANADERÍA', 'CAFÉ', 'RESTAURANTE', 'LIBRERÍA', 'JUGUERÍA', 'ÓPTICA', 'PELUQUERÍA', 'MINIMARKET', 'LAVANDERÍA', 'HELADERÍA', 'FERRETERÍA']
+function signAtlas() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 1024
+  const g = c.getContext('2d')!
+  g.clearRect(0, 0, 1024, 1024); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'
+  WORDS.forEach((w, i) => { g.font = '700 40px ' + (i % 3 ? 'Arial Black, Arial' : 'Georgia, serif'); g.fillText(w, 512, i * 64 + 34, 960) })
+  const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 4
+  return t
+}
+const atlas = typeof document !== 'undefined' ? signAtlas() : undefined
 const wallColors: N = uniformArray(WALLS.map(c => new Color(c)), 'color')
 const signColors: N = uniformArray(SIGNS.map(c => new Color(c)), 'color')
 
@@ -92,7 +104,11 @@ function shade(f: Facade) {
   groundC = mix(groundC, vec3(.28, .2, .14), door.mul(float(1).sub(shop)))
   const storeGlass = mix(vec3(.06, .07, .07), vec3(.16, .14, .11), sr)
   groundC = mix(groundC, mix(storeGlass, corrugated, shut), front)
-  groundC = mix(groundC, signC, sign)
+  // Lettering: atlas row per shop, white on dark boards and dark on light ones.
+  const su = sx.sub(.03).div(.94), sv = v.sub(ground.sub(1.0)).div(.78).clamp(0, 1)
+  const row = floor(sr.mul(15.99)), letters: N = atlas ? texture(atlas, vec2(su, float(1).sub(row.add(1).sub(sv).div(16)))).a : float(0)
+  const ink = mix(vec3(.97, .96, .93), vec3(.06, .06, .07), step(.55, dot(signC, vec3(.3, .55, .15))))
+  groundC = mix(groundC, mix(signC, ink, letters), sign)
 
   // --- Roofs and rooftop clutter -----------------------------------------------------------
   const roofN = noise2(vec2(u, v).add(seed.mul(5)), .4, 2)
@@ -116,7 +132,7 @@ function shade(f: Facade) {
 
   const windowGlow = lamp.mul(lit).mul(glass).mul(sFacade).mul(.55)
   const shopGlow = vec3(1, .78, .5).mul(front.mul(float(1).sub(shut))).mul(sGround).mul(night).mul(.8)
-  const signGlow = signC.mul(sign).mul(sGround).mul(night).mul(step(.3, sr2)).mul(.7)
+  const signGlow = mix(signC.mul(.5), ink, letters).mul(sign).mul(sGround).mul(night).mul(step(.3, sr2)).mul(.8)
   const emissive = windowGlow.add(shopGlow).add(signGlow)
   return { color, roughness, metalness, emissive }
 }

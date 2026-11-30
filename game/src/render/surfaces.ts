@@ -60,8 +60,11 @@ export function cliffMaterial() {
   const strata = sin(p.y.mul(1.7).add(nv(.05, 0, 21).mul(6))).mul(.5).add(.5)
   const gravel = nv(2.2, 2, 23)
   const rock = mix(vec3(.2, .17, .13), vec3(.33, .28, .22), strata.mul(.6).add(gravel.mul(.4)))
-  const green = smoothstep(.7, .8, nv(.03, 0, 25)).mul(smoothstep(.6, .3, abs(normalWorld.y.sub(.55))))
-  const c = mix(rock, vec3(.2, .27, .12), green.mul(.85))
+  // Most of the Costa Verde cliff is covered by creepers and planted shrubs; rock shows in bands.
+  const cover = smoothstep(.36, .5, nv(.025, 0, 25).mul(.7).add(nv(.12, 1, 26).mul(.3)))
+  const leaves = nv(1.6, 2, 27)
+  const ivy = mix(vec3(.025, .055, .02), vec3(.07, .11, .04), leaves)
+  const c = mix(rock, ivy, cover.mul(.92))
   return standard(c, float(.97))
 }
 /** Pebble beach ("canto rodado") typical of the Costa Verde. */

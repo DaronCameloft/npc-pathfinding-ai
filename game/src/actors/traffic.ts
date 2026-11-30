@@ -1,6 +1,7 @@
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Object3D, Scene, Vector3 } from 'three/webgpu'
 import { makeCar, makeDriver } from './models'
 import { IMPORTED, importedCar, PAINTS } from './vehicles'
+import { signalClock } from '../world/street-props'
 import type { CarModel, StreetPhysics, VehicleBody } from '../physics/street-world'
 
 export type Point = [number, number]
@@ -169,6 +170,7 @@ export class Traffic {
 
   tick(dt: number, player: Vector3, driving?: StreetCar) {
     this.clock += dt
+    signalClock.value = this.clock
     for (const car of this.cars) car.model.lod?.(car !== driving && car.model.root.position.distanceToSquared(player) > 70 ** 2)
     const active = this.cars.filter(c => c.lane && c !== driving)
     for (const car of active) {

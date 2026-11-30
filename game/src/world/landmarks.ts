@@ -43,12 +43,6 @@ export function buildLandmarks(index:CityIndex, edge:(x:number)=>number) {
     shapes.put(cone,metal,x,4.99,z,.5,.36,.5,modern?'#5b6868':ink)
     C(x,5.22,z,.04,.19,ink)
   }
-  for (let i=0;i<index.signals.length;i++){
-    const [x,z]=index.signals[i]
-    C(x,2.6,z,.09,5.2,'#6e716d')
-    B(x+.67,5.1,z,1.5,.12,.12,ink);B(x+1.32,4.62,z,.4,1.1,.38,ink)
-    for(let j=0;j<3;j++)S(x+1.32,4.98-j*.34,z+.19,.11,.11,.045,['#df7155','#c6a35d','#75ae92'][j])
-  }
   // Detailed cream bell towers and arcaded façade. Local outward normal faces the park.
   const [cx,cz]=POI.iglesia
   const facade=(u:number,y:number,v:number,w:number,h:number,d:number,c:string)=>B(cx-v,y,cz+u,d,h,w,c)

@@ -8,6 +8,7 @@ import { buildVegetation } from '../world/vegetation'
 import { buildParked } from '../world/parked'
 import { buildParks } from '../world/parks'
 import { Collision } from '../world/collision'
+import { buildStreetProps } from '../world/street-props'
 import { loadVehicles, vehicleNight } from '../actors/vehicles'
 import { loadPeople } from '../actors/people'
 import { streamBuildings } from './chunks'
@@ -57,13 +58,14 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   terrain.lights([...landmarks.lamps,...parks.lamps])
   const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY,index.parkTrees??[])
   const parked=buildParked(terrain.parking,terrain.groundY)
+  const props=buildStreetProps(index,terrain.groundY)
   const collision=new Collision(index.footprints??[],terrain.edge)
   // Small static obstacles: trunks, poles, benches and bins (plus the parked cars).
   const trunk=(r:number)=>([x,z]:number[])=>({x,z,yaw:0,hw:r,hh:3,hl:r})
   const obstacles=[...parked.obstacles,...[...index.trees,...(index.parkTrees??[]),...(index.palms??[]),...terrain.verges].map(trunk(.32)),
     ...[...terrain.lamps,...parks.lamps].map(trunk(.13)),...(index.bins??[]).map(trunk(.26)),
     ...(index.benches??[]).map(([x,z,yaw])=>({x,z,yaw,hw:.98,hh:.3,hl:.26}))]
-  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group)
+  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group,props.group)
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)
