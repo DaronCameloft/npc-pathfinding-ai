@@ -1,5 +1,6 @@
-import { Group, Object3D, Scene, Vector3 } from 'three/webgpu'
-import { makeCar, makeDriver, vehicleSpecs } from './models'
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Object3D, Scene, Vector3 } from 'three/webgpu'
+import { makeCar, makeDriver } from './models'
+import { IMPORTED, importedCar, PAINTS } from './vehicles'
 import type { CarModel, StreetPhysics, VehicleBody } from '../physics/street-world'
 
 export type Point = [number, number]
@@ -13,14 +14,33 @@ export type StreetCar = { model: CarModel; physics: VehicleBody; lane?: Lane; dr
 
 const prototypes = new Map<string, CarModel>()
 const driverModels = new Map<number, Object3D>()
+/** Types 0-5 are the procedural models; 6+ index IMPORTED (real models), with a sedan fallback. */
+export const IMPORTED_BASE = 6
+/** Street mix: mostly SUVs and pickups from the imported set, plus combis, buses and motorbikes. */
+export const FLEET = [6, 6, 6, 6, 7, 7, 8, 8, 9, 10, 10, 1, 5, 4]
+const TAXI = '#e2b13c', PNP = '#1e5b3b'
+const lightbarRed = new MeshStandardMaterial({ color: '#ff2a2a', emissive: '#ff1010', emissiveIntensity: 2 })
+const lightbarBlue = new MeshStandardMaterial({ color: '#2a5bff', emissive: '#1040ff', emissiveIntensity: 2 })
+const barGeometry = new BoxGeometry(1, 1, 1)
 export function carInstance(type: number, police = false): CarModel {
+  if (police || type >= IMPORTED_BASE) {
+    const id = police ? 'pickup' : IMPORTED[type - IMPORTED_BASE]
+    const paint = police ? PNP : type === IMPORTED_BASE && Math.random() < .3 ? TAXI : PAINTS[Math.floor(Math.random() * PAINTS.length)]
+    const car = id ? importedCar(id, paint) : undefined
+    if (car) {
+      if (police) for (const [x, m] of [[-.32, lightbarRed], [.32, lightbarBlue]] as const) {
+        const bar = new Mesh(barGeometry, m); bar.scale.set(.6, .14, .28); bar.position.set(x, car.spec.h + .05, -.1); car.roof.add(bar)
+      }
+      return car
+    }
+    if (!police) type = 2
+  }
   const key = type + '-' + police
   if (!prototypes.has(key)) prototypes.set(key, makeCar(type, police))
   const model = prototypes.get(key)!
   const root = model.root.clone(true)
   return { ...model, root, roof: root.children.at(-1) as Group, wheels: root.children.slice(0, -1) as Group[] }
 }
-
 const key = (p: Point) => p[0].toFixed(1) + ',' + p[1].toFixed(1)
 const SPEED: Record<string, number> = { trunk: 14, primary: 13, secondary: 11.5, tertiary: 10, residential: 8.3, unclassified: 8, living_street: 5, service: 5 }
 const speedOf = (kind: string) => SPEED[kind.replace('_link', '')] ?? 8
@@ -48,8 +68,9 @@ export class Traffic {
     const physics = this.physics.carBody(model, x, z, yaw)
     let driver: Object3D | undefined
     if (lane) {
-      if (!driverModels.has(type)) driverModels.set(type, makeDriver(type))
-      driver = driverModels.get(type)!.clone(true)
+      const look = type >= IMPORTED_BASE ? 2 : type
+      if (!driverModels.has(look)) driverModels.set(look, makeDriver(look))
+      driver = driverModels.get(type >= IMPORTED_BASE ? 2 : type)!.clone(true)
       model.root.add(driver)
     }
     const car = { model, physics, lane, driver, occupied: !!lane, rolled: false, previousSpeed: 0 }
@@ -111,7 +132,7 @@ export class Traffic {
     const origin = new Vector3(spawn[0], 0, spawn[1])
     for (let n = 0; n < this.moving; n++) {
       const at = this.pick(origin, 25, 240); if (!at) continue
-      const type = n % vehicleSpecs.length, car = this.add(type, 0, 0, 0, { edge: at.e, s: at.s, speed: 0, factor: .85 + Math.random() * .3, yaw: 0 })
+      const type = FLEET[n % FLEET.length], car = this.add(type, 0, 0, 0, { edge: at.e, s: at.s, speed: 0, factor: .85 + Math.random() * .3, yaw: 0 })
       this.place(car, at.e, at.s)
     }
     // A few cars parked at the kerb near the start, ready to be borrowed.
@@ -123,7 +144,7 @@ export class Traffic {
       const side = e.oneWay ? -(e.half - 1.05) : e.half - 1.05
       const x = e.a[0] + e.ux * at.s - e.uz * side, z = e.a[1] + e.uz * at.s + e.ux * side
       if (!this.canWalk(x, z)) continue
-      this.add([2, 0, 3, 4, 2, 0][n], x, z, Math.atan2(e.ux, e.uz)); n++
+      this.add([6, 7, 10, 4, 8, 6][n], x, z, Math.atan2(e.ux, e.uz)); n++
     }
     this.initialized = this.cars.length > 0
   }

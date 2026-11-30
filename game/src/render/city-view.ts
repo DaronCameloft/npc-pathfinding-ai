@@ -6,6 +6,7 @@ import { buildTerrain } from '../world/streets'
 import { buildLandmarks } from '../world/landmarks'
 import { buildVegetation } from '../world/vegetation'
 import { buildParked } from '../world/parked'
+import { loadVehicles, vehicleNight } from '../actors/vehicles'
 import { streamBuildings } from './chunks'
 import { dressAsphalt } from './asphalt'
 import type { cityPostFX } from './postfx'
@@ -32,7 +33,7 @@ export function cloudiness(hour:number){return .82-.42*smooth(10.5,14.5,hour)+.3
 
 export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='Medio') {
   const renderer=new WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance'})
-  const [,index]=await Promise.all([renderer.init(),loadCityIndex()])
+  const [,index]=await Promise.all([renderer.init(),loadCityIndex(),loadVehicles()])
   renderer.toneMapping=AgXToneMapping
   renderer.toneMappingExposure=1
   // Far plane at 1.1 km: past ~700 m the coastal haze hides everything anyway.
@@ -142,9 +143,9 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     ;(scene.background as Color).copy(fog.color)
     renderer.toneMappingExposure=.95+.12*night-.1*(1-cloud)*daylight
     landmarks.update(dt,camera.position,night)
-    terrain.update(night)
+    terrain.update(night);vehicleNight.value=night
     if(chunkTick>.26){
-      chunkTick=0;buildings.update(camera.position,profiles[quality][1],night);vegetation.update(camera.position,quality==='Bajo'?150:quality==='Medio'?210:280)
+      chunkTick=0;buildings.update(camera.position,profiles[quality][1],night);vegetation.update(camera.position,quality==='Bajo'?150:quality==='Medio'?210:280);parked.update(camera.position,quality==='Bajo'?140:200)
       const near=terrain.lamps.map(p=>({p,d:(p[0]-camera.position.x)**2+(p[1]-camera.position.z)**2})).sort((a,b)=>a.d-b.d)
       lights.forEach((l,i)=>{l.visible=night>.05&&quality!=='Bajo'&&Boolean(near[i])&&near[i].d<5000
         if(l.visible){l.position.set(near[i].p[0],6.6,near[i].p[1]);l.intensity=night*90}})
