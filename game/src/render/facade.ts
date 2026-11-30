@@ -1,6 +1,7 @@
 import { Color, MeshStandardNodeMaterial } from 'three/webgpu'
+import { noise2 } from './noise'
 import {
-  abs, attribute, dot, float, floor, fract, fwidth, max, min, mix, mx_noise_float, normalWorld, positionWorld, vec3 as v3,
+  abs, attribute, dot, float, floor, fract, fwidth, max, min, mix, normalWorld, positionWorld, vec3 as v3,
   int, select, sin, smoothstep, step, uniform, uniformArray, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 
@@ -30,8 +31,8 @@ function shade(f: Facade) {
   const { style, seed, shop, ground, surface, kind, floorH, u, v } = f
   const wall = wallColors.element(int(style)).mul(seed.mul(.14).add(.72))
   // Weathering: large blotches plus streaks below sills (Lima's drizzle and dust).
-  const blot = mx_noise_float(vec3(u.mul(.18), v.mul(.35), seed.mul(37))).mul(.5).add(.5)
-  const streak = mx_noise_float(vec3(u.mul(2.7), v.mul(.12), seed.mul(11))).mul(.5).add(.5)
+  const blot = noise2(vec2(u.add(seed.mul(53)), v.mul(1.9)), .18, 0)
+  const streak = noise2(vec2(u.add(seed.mul(11)), v.mul(.045)), 2.7, 1)
   const grime = blot.mul(.09).add(streak.mul(.06)).add(smoothstep(1.4, 0, v).mul(.12))
   const dirty = wall.mul(float(1).sub(grime))
 
@@ -94,7 +95,7 @@ function shade(f: Facade) {
   groundC = mix(groundC, signC, sign)
 
   // --- Roofs and rooftop clutter -----------------------------------------------------------
-  const roofN = mx_noise_float(vec3(u.mul(.4), v.mul(.4), seed.mul(5))).mul(.5).add(.5)
+  const roofN = noise2(vec2(u, v).add(seed.mul(5)), .4, 2)
   const roofC = mix(vec3(.42, .4, .37), vec3(.55, .52, .48), roofN)
   const tankC = vec3(.035, .037, .04)
   const pentC = dirty.mul(.9)

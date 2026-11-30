@@ -10,9 +10,11 @@ interface Batch { geometry:BufferGeometry, material:Material, placements:Placeme
 /** Instance by region as well as by material so each block can be culled independently. */
 export class StreetShapes {
   private batches = new Map<string, Batch>()
+  /** Region size in metres: large regions mean few draw calls; frustum culling stays coarse but useful. */
+  constructor(private region = 512) {}
   put(g:BufferGeometry, m:Material, x:number,y:number,z:number,w:number,h:number,d:number,
       color='#ffffff',yaw=0,roll=0,pitch=0) {
-    const id = [g.id, m.id, Math.floor(x / 128), Math.floor(z / 128)].join('/')
+    const id = [g.id, m.id, Math.floor(x / this.region), Math.floor(z / this.region)].join('/')
     let batch = this.batches.get(id)
     if (!batch) {
       batch = { geometry:g, material:m, placements:[] }

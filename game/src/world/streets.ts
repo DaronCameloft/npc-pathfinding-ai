@@ -26,7 +26,7 @@ export function buildTerrain(index: CityIndex) {
   type Layer = keyof typeof materials
   const sections = new Map<string, { layer: Layer, shape: Surface }>()
   function layer(name: Layer, x: number, z: number) {
-    const id = [name, Math.floor(x / 128), Math.floor(z / 128)].join('/')
+    const id = [name, Math.floor(x / 420), Math.floor(z / 420)].join('/')
     let entry = sections.get(id)
     if (!entry) { entry = { layer: name, shape: new Surface() }; sections.set(id, entry) }
     return entry.shape
@@ -139,7 +139,7 @@ export function buildTerrain(index: CityIndex) {
         if (verge) {
           strip('turf', a, ux, uz, w0, w1, s * (half + .22), s * (half + .22 + verge), WALK_Y)
           const off = s * (half + .22 + verge / 2)
-          for (let t = w0 + 5 - ((travelled + w0) % 11); t < w1 - 3; t += 11) if (t > w0 + 2 && hashed(t * 7 + travelled + s) < .8) verges.push([a[0] + ux * t + uz * off, a[1] + uz * t - ux * off])
+          for (let t = w0 + 7 - ((travelled + w0) % 15); t < w1 - 3; t += 15) if (t > w0 + 2 && hashed(t * 7 + travelled + s) < .62) verges.push([a[0] + ux * t + uz * off, a[1] + uz * t - ux * off])
         }
         strip('walk', a, ux, uz, w0, w1, s * (half + .22 + verge), s * (half + road.sidewalk), WALK_Y)
       }

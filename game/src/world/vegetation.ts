@@ -1,6 +1,7 @@
 import { BufferGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, MeshStandardNodeMaterial, Object3D, Vector3 } from 'three/webgpu'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { abs, attribute, float, fract, mix, mx_noise_float, normalWorld, positionWorld, smoothstep, step, uv, vec3, vec4 } from 'three/tsl'
+import { abs, attribute, float, fract, mix, normalWorld, positionWorld, smoothstep, step, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { noise2 } from '../render/noise'
 import type { Point } from './geography'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,10 +31,10 @@ function smoothNoise(v: Vector3) {
  */
 function canopy(seed: number) {
   const lobes: BufferGeometry[] = []
-  const spots = [[0, .15, 0, 1], [.72, -.05, .2, .72], [-.6, 0, .45, .7], [.15, .1, -.75, .74], [-.35, .45, -.3, .62], [.4, .5, .35, .55]]
+  const spots = [[0, .15, 0, 1], [.7, -.02, .25, .75], [-.62, .05, .4, .72], [.05, .25, -.72, .76]]
   const v = new Vector3(), surface: { p: Vector3, n: Vector3 }[] = []
   for (const [x, y, z, r] of spots) {
-    const g = mergeVertices(new IcosahedronGeometry(r * .86, 2))
+    const g = mergeVertices(new IcosahedronGeometry(r * .86, 1))
     const pos = g.getAttribute('position')
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i)
@@ -41,7 +42,7 @@ function canopy(seed: number) {
       v.multiplyScalar(.78 + n)
       if (v.y < 0) v.y *= .6
       pos.setXYZ(i, v.x + x, v.y + y, v.z + z)
-      if (i % 2 === 0) surface.push({ p: new Vector3(v.x + x, v.y + y, v.z + z), n: v.clone().normalize() })
+      surface.push({ p: new Vector3(v.x + x, v.y + y, v.z + z), n: v.clone().normalize() })
     }
     g.computeVertexNormals()
     lobes.push(g.index ? g.toNonIndexed() : g)
@@ -54,7 +55,7 @@ function canopy(seed: number) {
   const cp: number[] = [], cu: number[] = [], cn: number[] = [], ca: number[] = []
   const t1 = new Vector3(), t2 = new Vector3(), up = new Vector3(0, 1, 0)
   surface.forEach(({ p, n }, k) => {
-    const size = .38 + noise3(k, seed, 1) * .22
+    const size = .5 + noise3(k, seed, 1) * .25
     const c = p.clone().addScaledVector(n, .12)
     t1.crossVectors(n, Math.abs(n.y) > .9 ? new Vector3(1, 0, 0) : up).normalize()
     t2.crossVectors(n, t1).normalize()
@@ -109,8 +110,8 @@ function crown() {
 function leafMaterial() {
   const m = new MeshStandardNodeMaterial()
   const ao: N = attribute('_ao', 'float')
-  const tint = mx_noise_float(p.mul(.05)).mul(.5).add(.5)
-  const clumps = mx_noise_float(p.mul(2.8)).mul(.5).add(.5)
+  const tint = noise2(p.xz.add(p.y), .05, 0)
+  const clumps = noise2(vec2(p.x.add(p.y.mul(.7)), p.z.sub(p.y.mul(.5))), 2.8, 2)
   const light = normalWorld.y.mul(.25).add(.75)
   const base = mix(vec3(.07, .14, .04), vec3(.15, .22, .06), tint)
   m.colorNode = vec4(base.mul(clumps.mul(.55).add(.6)).mul(light).mul(ao), 1)
@@ -121,14 +122,14 @@ function cardMaterial() {
   const m = leafMaterial()
   m.side = DoubleSide
   const q: N = uv().sub(.5).mul(2)
-  const leaves = mx_noise_float(vec3(uv().mul(5.5), p.x.add(p.z).mul(.37))).mul(.5).add(.5)
+  const leaves = noise2(uv().add(p.x.add(p.z).mul(.37)), 5.5, 3)
   m.opacityNode = step(q.length().mul(.75).add(float(1).sub(leaves).mul(.6)), .78)
   m.alphaTest = .5
   return m
 }
 function barkMaterial() {
   const m = new MeshStandardNodeMaterial()
-  const grain = mx_noise_float(vec3(p.x.mul(9), p.y.mul(1.4), p.z.mul(9))).mul(.5).add(.5)
+  const grain = noise2(vec2(p.x.add(p.z), p.y.mul(.155)), 9, 2)
   m.colorNode = vec4(mix(vec3(.16, .13, .1), vec3(.3, .26, .21), grain), 1)
   m.roughnessNode = float(.95)
   return m
@@ -136,7 +137,7 @@ function barkMaterial() {
 function palmTrunkMaterial() {
   const m = new MeshStandardNodeMaterial()
   const rings = smoothstep(.2, .5, abs(fract(p.y.mul(2.6)).sub(.5)))
-  const n = mx_noise_float(p.mul(3)).mul(.5).add(.5)
+  const n = noise2(vec2(p.x.add(p.z), p.y), 3, 1)
   m.colorNode = vec4(mix(vec3(.24, .2, .15), vec3(.42, .36, .27), rings.mul(.6).add(n.mul(.4))), 1)
   m.roughnessNode = float(.92)
   return m
@@ -150,24 +151,27 @@ function frondMaterial() {
   const alive = smoothstep(.06, .12, t)
   m.opacityNode = rachis.max(leaflet.mul(outline)).mul(alive)
   m.alphaTest = .5
-  const dry = smoothstep(.55, .95, mx_noise_float(p.mul(.9)).mul(.5).add(.5))
+  const dry = smoothstep(.55, .95, noise2(p.xz, .9, 0))
   m.colorNode = vec4(mix(mix(vec3(.12, .2, .06), vec3(.22, .29, .1), t), vec3(.36, .3, .16), dry.mul(.6)), 1)
   m.roughnessNode = float(.7)
   return m
 }
 
-/** Instanced trees and palms, batched per 128 m block so each block is frustum-culled. */
+/** Instanced trees and palms, batched per 400 m region so each region is frustum-culled. */
 export function buildVegetation(trees: Point[], palms: Point[], groundY: (x: number, z: number) => number) {
   const group = new Group(), dummy = new Object3D()
   const canopies = [canopy(1), canopy(2), canopy(3)]
+  const near = new Set<BufferGeometry>(canopies.map(c => c.cards))
   const trunk = new CylinderGeometry(.55, 1, 1, 7).translate(0, .5, 0)
   const palmTrunk = new CylinderGeometry(.75, 1, 1, 8, 6).translate(0, .5, 0)
   const crownGeo = crown()
   const mats = { leaf: leafMaterial(), card: cardMaterial(), bark: barkMaterial(), palm: palmTrunkMaterial(), frond: frondMaterial() }
   type Put = { geo: BufferGeometry, mat: MeshStandardNodeMaterial, m: { x: number, y: number, z: number, s: number[], yaw: number, tilt: number }[] }
   const batches = new Map<string, Put>()
+  // Leaf cards live in small 200 m regions shown only near the camera; everything else in 400 m regions.
   function put(geo: BufferGeometry, mat: MeshStandardNodeMaterial, x: number, y: number, z: number, s: number[], yaw = 0, tilt = 0) {
-    const k = geo.id + '/' + Math.floor(x / 128) + '/' + Math.floor(z / 128)
+    const size = near.has(geo) ? 200 : 400
+    const k = geo.id + '/' + Math.floor(x / size) + '/' + Math.floor(z / size)
     let b = batches.get(k); if (!b) batches.set(k, b = { geo, mat, m: [] })
     b.m.push({ x, y, z, s, yaw, tilt })
   }
@@ -188,8 +192,10 @@ export function buildVegetation(trees: Point[], palms: Point[], groundY: (x: num
     const tx = x + Math.sin(r * 6) * Math.sin(lean) * h, tz = z + Math.cos(r * 6) * Math.sin(lean) * h
     put(crownGeo, mats.frond, tx, y + h, tz, [1, 1, 1].map(v => v * (.85 + r * .35)), r * 9)
   })
+  const lod: { mesh: InstancedMesh, x: number, z: number }[] = []
   for (const b of batches.values()) {
     const mesh = new InstancedMesh(b.geo, b.mat, b.m.length)
+    if (near.has(b.geo)) lod.push({ mesh, x: (Math.floor(b.m[0].x / 200) + .5) * 200, z: (Math.floor(b.m[0].z / 200) + .5) * 200 })
     b.m.forEach((a, i) => {
       dummy.position.set(a.x, a.y, a.z); dummy.rotation.set(a.tilt, a.yaw, 0, 'YXZ'); dummy.scale.set(a.s[0], a.s[1], a.s[2])
       dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix)
@@ -197,5 +203,9 @@ export function buildVegetation(trees: Point[], palms: Point[], groundY: (x: num
     mesh.computeBoundingSphere(); mesh.castShadow = true; mesh.receiveShadow = true
     group.add(mesh)
   }
-  return group
+  return {
+    group,
+    /** Leaf cards only within ~260 m; beyond that the lumpy cores carry the silhouette. */
+    update(camera: Vector3, reach = 260) { for (const l of lod) l.mesh.visible = Math.hypot(camera.x - l.x, camera.z - l.z) < reach + 141 },
+  }
 }

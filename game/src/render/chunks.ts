@@ -39,7 +39,7 @@ export function streamBuildings(index:CityIndex) {
       c.distance=Math.hypot(camera.x-c.x,camera.z-c.z)
       if(c.detail&&c.distance>near+220){discard(c.detail);c.detail=null}
       if(c.detail)c.detail.visible=c.distance<=near+65
-      c.boxes.visible=c.masses.length>0&&!c.detail?.visible&&c.distance<1500
+      c.boxes.visible=c.masses.length>0&&!c.detail?.visible&&c.distance<1150
     }
     const wanted=chunks.filter(c=>c.distance<near+50&&!c.detail&&!c.busy&&c.nextTry<clock())
         .sort((a,b)=>a.distance-b.distance)

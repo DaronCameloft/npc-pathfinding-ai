@@ -1,6 +1,7 @@
+import { noise2, fbm2 } from './noise'
 import { AdditiveBlending, DoubleSide, MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import {
-  abs, attribute, float, fract, length, max, mix, mx_noise_float, normalWorld, positionWorld,
+  abs, attribute, float, fract, length, max, mix, normalWorld, positionWorld,
   smoothstep, step, time, uniform, uv, vec2, vec3, vec4, dot, sin,
 } from 'three/tsl'
 
@@ -8,8 +9,10 @@ import {
 type N = any
 const night: N = uniform(0), wet: N = uniform(0)
 const p: N = positionWorld
-const n2 = (scale: number, salt = 0): N => mx_noise_float(vec3(p.x.mul(scale), p.z.mul(scale), salt)).mul(.5).add(.5)
-const fbm = (scale: number, salt = 0): N => n2(scale, salt).mul(.55).add(n2(scale * 2.7, salt + 3).mul(.3)).add(n2(scale * 8.1, salt + 7).mul(.15))
+const n2 = (scale: number, salt = 0): N => noise2(p.xz, scale, (salt % 4) as 0, salt)
+const fbm = (scale: number, salt = 0): N => fbm2(p.xz, scale, salt)
+/** Noise on vertical faces: horizontal position folded into one axis. */
+const nv = (scale: number, ch: 0 | 1 | 2 | 3 = 0, salt = 0): N => noise2(vec2(p.x.add(p.z), p.y), scale, ch, salt)
 const hash = (q: N): N => fract(sin(dot(q, vec2(127.1, 311.7))).mul(43758.5453))
 
 function standard(color: N, roughness: N, extra: Partial<MeshStandardNodeMaterial> = {}) {
@@ -54,10 +57,10 @@ export function paintMaterial(yellow: boolean) {
 }
 /** Lima's cliff: grey-brown gravel conglomerate with strata and planted patches. */
 export function cliffMaterial() {
-  const strata = sin(p.y.mul(1.7).add(fbm(.05, 21).mul(6))).mul(.5).add(.5)
-  const gravel = n2(2.2, 23)
+  const strata = sin(p.y.mul(1.7).add(nv(.05, 0, 21).mul(6))).mul(.5).add(.5)
+  const gravel = nv(2.2, 2, 23)
   const rock = mix(vec3(.2, .17, .13), vec3(.33, .28, .22), strata.mul(.6).add(gravel.mul(.4)))
-  const green = smoothstep(.62, .72, fbm(.03, 25)).mul(smoothstep(.6, .3, abs(normalWorld.y.sub(.55))))
+  const green = smoothstep(.62, .72, nv(.03, 0, 25)).mul(smoothstep(.6, .3, abs(normalWorld.y.sub(.55))))
   const c = mix(rock, vec3(.2, .27, .12), green.mul(.85))
   return standard(c, float(.97))
 }
@@ -74,9 +77,9 @@ export function seaMaterial() {
   const m = new MeshStandardNodeMaterial({ side: DoubleSide })
   const shore: N = attribute('_shore', 'float')
   const t: N = time
-  const w1 = mx_noise_float(vec3(p.x.mul(.045), p.z.mul(.06).sub(t.mul(.05)), t.mul(.07)))
-  const w2 = mx_noise_float(vec3(p.x.mul(.21).add(t.mul(.03)), p.z.mul(.17), t.mul(.15)))
-  const nx = w1.mul(.12).add(w2.mul(.06)), nz = mx_noise_float(vec3(p.z.mul(.05), p.x.mul(.05), t.mul(.06))).mul(.12)
+  const w1 = noise2(vec2(p.x, p.z.sub(t.mul(.8))), .05, 0).sub(.5).mul(2)
+  const w2 = noise2(vec2(p.x.add(t.mul(.6)), p.z), .2, 1).sub(.5).mul(2)
+  const nx = w1.mul(.12).add(w2.mul(.06)), nz = noise2(vec2(p.z, p.x.add(t.mul(.5))), .05, 2).sub(.5).mul(.24)
   m.normalNode = vec3(nx, 1, nz).normalize()
   const breaker = sin(shore.mul(.16).sub(t.mul(.9)).add(n2(.02, 31).mul(6))).mul(.5).add(.5)
   const foam = smoothstep(.75, 1, breaker).mul(smoothstep(70, 8, shore)).add(smoothstep(6, 0, shore))

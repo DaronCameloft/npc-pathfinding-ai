@@ -1,11 +1,12 @@
 import { MeshStandardNodeMaterial, NoColorSpace, RepeatWrapping, SRGBColorSpace, WebGPURenderer } from 'three/webgpu'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
-import { materialRoughness, mx_noise_float, positionWorld, uniform } from 'three/tsl'
+import { materialRoughness, positionWorld, uniform } from 'three/tsl'
+import { noise2 } from './noise'
 
 export function dressAsphalt(material:MeshStandardNodeMaterial,renderer:WebGPURenderer) {
   const loader=new KTX2Loader().setTranscoderPath('/textures/basis/').setWorkerLimit(2).detectSupport(renderer)
   const drizzle=uniform(0)
-  const puddles=mx_noise_float(positionWorld.xz.mul(.22)).smoothstep(-.1,.15).mul(drizzle)
+  const puddles=noise2(positionWorld.xz,.22,0).smoothstep(.45,.58).mul(drizzle)
   material.roughnessNode=materialRoughness.mix(.12,puddles)
   let active='',revision=0
   function resolution(high:boolean){

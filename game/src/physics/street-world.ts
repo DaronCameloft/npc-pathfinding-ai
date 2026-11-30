@@ -65,9 +65,14 @@ export class StreetPhysics {
       .setLinearDamping(0.12).setAngularDamping(1.1)
     const body = this.world.createRigidBody(desc)
     const halfHeight = Math.max(0.15, (model.spec.h - 0.38) * 0.48)
-    const collider = this.world.createCollider(this.R.ColliderDesc.cuboid(model.spec.w * 0.49, halfHeight, model.spec.l * 0.49)
+    const mass = model.spec.name === 'Moto' ? 220 : model.spec.l > 5 ? 2350 : 1150
+    const { w, l } = model.spec, h = halfHeight * 2
+    // Low centre of mass (engine and floor pan) so cars lean in corners instead of tipping over.
+    const collider = this.world.createCollider(this.R.ColliderDesc.cuboid(w * 0.49, halfHeight, l * 0.49)
       .setTranslation(0, halfHeight + 0.38 - offset, 0).setFriction(0.53)
-      .setMass(model.spec.name === 'Moto' ? 220 : model.spec.l > 5 ? 2350 : 930), body)
+      .setMassProperties(mass, { x: 0, y: -halfHeight * 0.85, z: l * 0.04 },
+        { x: mass / 12 * (h * h + l * l) * 1.3, y: mass / 12 * (w * w + l * l), z: mass / 12 * (w * w + h * h) * 1.3 },
+        { x: 0, y: 0, z: 0, w: 1 }), body)
     return { body, collider, offset }
   }
 
@@ -91,18 +96,27 @@ export class StreetPhysics {
     }
     car.controller = controller
   }
+  /** gas ∈ [-1,1]: pressing back while rolling forward brakes first, then reverses. */
   control(car: VehicleBody, gas: number, steer: number, skid: boolean) {
     const controller = car.controller
     if (!controller) return
     const count = controller.numWheels()
-    const speed = Math.abs(controller.currentVehicleSpeed())
+    const signed = controller.currentVehicleSpeed(), speed = Math.abs(signed)
+    const braking = gas !== 0 && signed * gas < -0.8
+    const mass = car.body.mass()
+    // Torque falls off towards the top speed (~150 km/h forward, ~35 km/h in reverse).
+    const top = gas < 0 ? 10 : 42
+    const drive = braking ? 0 : gas * mass * 7.2 * Math.max(0, 1 - Math.pow(speed / top, 2)) / count
     for (let i = 0; i < count; i++) {
       const front = i < count / 2
-      controller.setWheelSteering(i, front ? steer * (0.50 / (1 + speed / 28)) : 0)
-      controller.setWheelEngineForce(i, speed < 39 ? gas * car.body.mass() * 6.4 / count : 0)
-      controller.setWheelBrake(i, skid && !front ? 9 : gas === 0 ? 0.26 : 0)
-      controller.setWheelFrictionSlip(i, skid && !front ? 0.65 : 2.45)
+      controller.setWheelSteering(i, front ? steer * (0.55 / (1 + speed / 16)) : 0)
+      controller.setWheelEngineForce(i, drive)
+      controller.setWheelBrake(i, braking ? (front ? 1.6 : 1.1) : skid && !front ? 6 : gas === 0 ? 0.12 : 0)
+      controller.setWheelFrictionSlip(i, skid && !front ? 0.9 : front ? 2.9 : 2.6)
+      controller.setWheelSideFrictionStiffness(i, skid && !front ? 0.55 : 1)
     }
+    // Light downforce keeps the car planted at speed.
+    car.body.applyImpulse({ x: 0, y: -mass * speed * 0.0009, z: 0 }, true)
     controller.updateVehicle(1 / 60, this.R.QueryFilterFlags.EXCLUDE_SENSORS, undefined,
       collider => collider.handle !== car.collider.handle)
   }

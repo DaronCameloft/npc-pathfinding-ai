@@ -80,6 +80,9 @@ export class StreetLife {
   private lastTurn = 0
   private marksCursor = 0
   private barriers = new Map<string,{mesh:Group; collider:Collider}>()
+  private velocity = new Vector3()
+  private shoulder = 0.55
+  private fov = 58
   readonly position = new Vector3()
 
   constructor(private scene: Scene, private camera: PerspectiveCamera, private canvas: HTMLCanvasElement,
@@ -221,11 +224,17 @@ export class StreetLife {
     this.canvas.addEventListener('pointerdown', e => {
       if (!this.active) return
       this.sound.unlock()
+      // First click captures the mouse (mouse-look); Esc releases it and opens the menu.
+      if (document.pointerLockElement !== this.canvas && e.button === 0 && e.pointerType === 'mouse') {
+        void this.canvas.requestPointerLock?.()?.catch?.(() => {})
+        return
+      }
       this.canvas.setPointerCapture(e.pointerId)
       this.pointerX = e.clientX; this.pointerY = e.clientY
       this.dragging = true; this.dragged = 0
       if (e.button === 2) this.guarding = true
       if (e.button === 0 && this.weapon === 3) this.firing = true
+      else if (e.button === 0 && document.pointerLockElement === this.canvas) this.attack()
     }, opts)
     this.canvas.addEventListener('pointermove', e => {
       if (!this.active || (!this.dragging && document.pointerLockElement !== this.canvas)) return
@@ -233,13 +242,14 @@ export class StreetLife {
       const dx = locked ? e.movementX : e.clientX - this.pointerX, dy = locked ? e.movementY : e.clientY - this.pointerY
       this.pointerX = e.clientX; this.pointerY = e.clientY
       this.dragged += Math.abs(dx) + Math.abs(dy)
-      this.yaw -= dx * 0.005
-      this.pitch = Math.max(-0.10, Math.min(1.05, this.pitch + dy * 0.004))
+      const k = locked ? 0.0023 : 0.005
+      this.yaw -= dx * k
+      this.pitch = Math.max(-0.25, Math.min(1.1, this.pitch + dy * k * 0.85))
       this.lastTurn = this.clock
     }, opts)
     this.canvas.addEventListener('pointerup', e => {
       if (!this.active) return
-      if (e.button === 0 && this.dragged < 5 && this.weapon !== 3) this.attack()
+      if (e.button === 0 && this.dragged < 5 && this.weapon !== 3 && document.pointerLockElement !== this.canvas) this.attack()
       this.dragging = this.firing = this.guarding = false
       if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId)
     }, opts)
@@ -303,6 +313,8 @@ export class StreetLife {
     this.driving = undefined
     this.cameraSet = false
     this.runSpeed = 0
+    this.velocity.set(0, 0, 0)
+    this.camera.fov = this.fov = 58; this.camera.updateProjectionMatrix()
   }
   private attack() {
     if (this.driving || this.boarding || this.cooldown > 0) return
@@ -358,19 +370,30 @@ export class StreetLife {
     axis.set(Math.cos(this.yaw) * sideways - Math.sin(this.yaw) * ahead, 0, -Math.sin(this.yaw) * sideways - Math.cos(this.yaw) * ahead)
     if (this.dodge > 0 && axis.lengthSq() === 0) axis.set(1, 0, 0).applyAxisAngle(vertical, this.yaw)
     if (this.boarding) axis.set(0, 0, 0)
-    this.runSpeed = axis.lengthSq() ? speed : 0
-    if (this.runSpeed) {
-      axis.normalize()
+    if (axis.lengthSq()) axis.normalize()
+    // Inertia: accelerate quickly, stop a little slower; less control in the air.
+    const grounded = this.position.y <= 0.015
+    const response = !grounded ? 1.5 : axis.lengthSq() ? (this.dodge > 0 ? 18 : 9) : 11
+    target.copy(axis).multiplyScalar(axis.lengthSq() ? speed : 0)
+    this.velocity.lerp(target, 1 - Math.exp(-dt * response))
+    this.runSpeed = Math.hypot(this.velocity.x, this.velocity.z)
+    if (this.runSpeed > 0.05) {
       const p = this.position
+      forward.copy(this.velocity).setY(0).normalize()
       origin.copy(p); origin.y += 0.83
-      const near = this.physics.ray(origin, axis, 0.34 + speed * dt, undefined, false)
+      const near = this.physics.ray(origin, forward, 0.34 + this.runSpeed * dt, undefined, false)
       if (!near) {
-        const dx = speed * dt * axis.x, dz = speed * dt * axis.z
-        if (this.options.canWalk(p.x + dx, p.z)) p.x += dx
-        if (this.options.canWalk(p.x, p.z + dz)) p.z += dz
-      }
-      rotation.setFromAxisAngle(vertical, Math.atan2(axis.x, axis.z))
-      this.avatar.root.quaternion.slerp(rotation, 1 - Math.exp(-dt * 15))
+        const dx = this.velocity.x * dt, dz = this.velocity.z * dt
+        if (this.options.canWalk(p.x + dx, p.z)) p.x += dx; else this.velocity.x *= 0.2
+        if (this.options.canWalk(p.x, p.z + dz)) p.z += dz; else this.velocity.z *= 0.2
+      } else this.velocity.multiplyScalar(0.3)
+      // Face the movement, or the camera while aiming a weapon.
+      const aiming = this.weapon > 0 && (this.guarding || this.firing)
+      rotation.setFromAxisAngle(vertical, aiming ? this.yaw + Math.PI : Math.atan2(forward.x, forward.z))
+      this.avatar.root.quaternion.slerp(rotation, 1 - Math.exp(-dt * (aiming ? 20 : 10)))
+    } else if (this.weapon > 0 && this.guarding) {
+      rotation.setFromAxisAngle(vertical, this.yaw + Math.PI)
+      this.avatar.root.quaternion.slerp(rotation, 1 - Math.exp(-dt * 20))
     }
     this.velocityY -= 12.7 * dt
     this.position.y = Math.max(0, this.position.y + this.velocityY * dt)
@@ -387,16 +410,31 @@ export class StreetLife {
       this.yaw += Math.atan2(Math.sin(desired - this.yaw), Math.cos(desired - this.yaw)) * (1 - Math.exp(-dt * 2.1))
     }
     target.copy(this.position)
-    target.y += car ? car.model.spec.h * 0.67 : 1.36
-    const distance = this.zoom + (car ? car.model.spec.l * 0.68 : 0)
+    target.y += car ? car.model.spec.h * 0.72 : 1.45
+    const aiming = !car && this.weapon > 0 && (this.guarding || this.firing)
+    // Over-the-shoulder on foot (tighter while aiming); centred and further back in a vehicle.
+    const shoulder = car ? 0 : aiming ? 0.72 : 0.5
+    this.shoulder += (shoulder - this.shoulder) * (1 - Math.exp(-dt * 8))
+    const distance = car ? this.zoom * 0.9 + car.model.spec.l * 0.78 + Math.min(2.2, this.runSpeed * 0.05) : aiming ? 2.1 : this.zoom * 0.86
+    if (car) {
+      forward.set(0, 0, 1).applyQuaternion(car.model.root.quaternion)
+      target.addScaledVector(forward, Math.min(3, this.runSpeed * 0.09))
+    }
     view.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
+    axis.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
+    target.addScaledVector(axis, this.shoulder)
     const hit = this.physics.ray(target, view, distance + 0.15, car?.physics.collider, false)
     const actual = hit ? Math.max(0.38, Math.min(distance, hit.timeOfImpact - 0.18)) : distance
     origin.copy(target).addScaledVector(view, actual)
     origin.y = Math.max(0.3, origin.y)
     if (!this.cameraSet || hit) this.camera.position.copy(origin)
-    else this.camera.position.lerp(origin, 1 - Math.exp(-dt * 16))
+    else this.camera.position.lerp(origin, 1 - Math.exp(-dt * (car ? 9 : 14)))
     this.camera.lookAt(target)
+    // Speed widens the field of view a little (sprint and driving).
+    const sprinting = !car && this.runSpeed > 4
+    const fov = 58 + (car ? Math.min(16, this.runSpeed * 0.42) : sprinting ? 5 : aiming ? -12 : 0)
+    this.fov += (fov - this.fov) * (1 - Math.exp(-dt * 4))
+    if (Math.abs(this.camera.fov - this.fov) > 0.01) { this.camera.fov = this.fov; this.camera.updateProjectionMatrix() }
     this.cameraSet = true
   }
   update(elapsed: number) {

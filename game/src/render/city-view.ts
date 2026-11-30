@@ -29,18 +29,19 @@ const smooth=(a:number,b:number,x:number)=>{const t=Math.max(0,Math.min(1,(x-a)/
 /** Lima's coastal stratus: grey mornings, brighter afternoons, the deck closes again at dusk. */
 export function cloudiness(hour:number){return .82-.42*smooth(10.5,14.5,hour)+.3*smooth(16.5,19.5,hour)}
 
-export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='Alto') {
+export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='Medio') {
   const renderer=new WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance'})
   const [,index]=await Promise.all([renderer.init(),loadCityIndex()])
   renderer.toneMapping=AgXToneMapping
   renderer.toneMappingExposure=1
-  const scene=new Scene(),camera=new PerspectiveCamera(58,1,.22,5500)
+  // Far plane at 1.1 km: past ~700 m the coastal haze hides everything anyway.
+  const scene=new Scene(),camera=new PerspectiveCamera(58,1,.22,1100)
   camera.position.set(-33,14,28);camera.lookAt(40,4,0)
   scene.background=new Color('#c7c9c6')
   const fog=new FogExp2('#c9cbc8',.0021)
   scene.fog=fog
   const sky=new SkyMesh()
-  sky.scale.setScalar(4900);sky.turbidity.value=8;sky.rayleigh.value=.5
+  sky.scale.setScalar(1000);sky.turbidity.value=8;sky.rayleigh.value=.5
   sky.mieCoefficient.value=.012;sky.mieDirectionalG.value=.82
   sky.cloudSpeed.value=.000004;sky.showSunDisc.value=0
   const sun=new DirectionalLight('#fff3dc',3),hemi=new HemisphereLight('#c9d3d8','#8c8170',.35)
@@ -48,7 +49,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='A
   scene.add(sky,sun,sun.target,hemi)
   const terrain=buildTerrain(index),landmarks=buildLandmarks(index,terrain.edge),buildings=streamBuildings(index)
   const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY)
-  scene.add(terrain.group,landmarks.group,buildings.group,vegetation)
+  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group)
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)
@@ -60,7 +61,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='A
     const pmrem=new PMREMGenerator(renderer)
     env=pmrem.fromEquirectangular(hdr);scene.environment=env.texture;hdr.dispose();pmrem.dispose()
   })
-  let hour=10.5,chunkTick=1,timeScale=1/30
+  let hour=10.5,chunkTick=1,timeScale=1/30,scale=1,frames=0,window_=0,frameNo=0
   const clear=new Color('#c6d3d9'),grey=new Color('#c4c6c3'),dusk=new Color('#d7b293'),nightFog=new Color('#1a222c')
   const direction=new Vector3(),focus=new Vector3(),tmp=new Color()
   function resize() {
@@ -87,14 +88,28 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='A
         if(!disposed && quality===q && !effects)effects=cityPostFX(renderer,scene,camera,q)
       }).catch(e=>console.warn('No se pudo preparar el posproceso',e))
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,profiles[q][0]))
+    scale=1;renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,profiles[q][0]))
     shadows(q)
     resize();chunkTick=1
   }
   function setHour(value:number){hour=((value%24)+24)%24;chunkTick=1}
   setQuality(quality)
+  // Dynamic resolution: steer the pixel ratio towards ~40 fps within [0.55, profile cap].
+  function adapt(dt:number){
+    frames++;window_+=dt
+    if(window_<1.5)return
+    const fps=frames/window_;frames=0;window_=0
+    const cap=Math.min(window.devicePixelRatio||1,profiles[quality][0])
+    const next=fps<32?scale*.86:fps>52?scale*1.08:scale
+    const clamped=Math.max(.55/cap,Math.min(1,next))
+    if(Math.abs(clamped-scale)>.02){scale=clamped;renderer.setPixelRatio(cap*scale);resize()}
+  }
   function render(dt:number) {
     if(disposed)return
+    adapt(dt)
+    // Shadows refresh every other frame; the box follows the camera so the lag is invisible.
+    frameNo++
+    if(sun.castShadow){sun.shadow.autoUpdate=false;sun.shadow.needsUpdate=frameNo%2===0}
     hour=(hour+Math.max(0,dt)*timeScale)%24;chunkTick+=dt
     sunDirection(hour,direction)
     const up=direction.y
@@ -125,7 +140,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='A
     landmarks.update(dt,camera.position,night)
     terrain.update(night)
     if(chunkTick>.26){
-      chunkTick=0;buildings.update(camera.position,profiles[quality][1],night)
+      chunkTick=0;buildings.update(camera.position,profiles[quality][1],night);vegetation.update(camera.position,quality==='Bajo'?150:quality==='Medio'?210:280)
       const near=terrain.lamps.map(p=>({p,d:(p[0]-camera.position.x)**2+(p[1]-camera.position.z)**2})).sort((a,b)=>a.d-b.d)
       lights.forEach((l,i)=>{l.visible=night>.05&&quality!=='Bajo'&&Boolean(near[i])&&near[i].d<5000
         if(l.visible){l.position.set(near[i].p[0],6.6,near[i].p[1]);l.intensity=night*90}})

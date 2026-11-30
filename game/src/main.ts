@@ -10,12 +10,12 @@ export const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElem
 export const labels:Record<keyof typeof POI,string>={kennedy:'Parque Kennedy',iglesia:'Iglesia Virgen Milagrosa',larco:'Av. José Larco',diagonal:'Av. Diagonal',pizzas:'Calle de las Pizzas',arequipa:'Av. Arequipa',republica:'Paseo de la República',malecon:'Malecón de la Reserva',centro:'Terrazas del acantilado',amor:'Parque del Amor',huaca:'Huaca Pucllana',ovalo:'Óvalo de Miraflores'}
 const qualities:Quality[]=['Bajo','Medio','Alto','Ultra']
 export const dialog=el<HTMLDialogElement>('dialog')
-export function panel(title:string,html:string){el('dialog-body').innerHTML='<h2>'+title+'</h2>'+html;if(!dialog.open)dialog.showModal()}
+export function panel(title:string,html:string){el('dialog-body').innerHTML='<h2>'+title+'</h2>'+html;if(document.pointerLockElement)document.exitPointerLock();if(!dialog.open)dialog.showModal()}
 let toastTimer=0
 export function notice(message:string){el('toast').textContent=message;clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>el('toast').textContent='',5000)}
 const canvas=el<HTMLCanvasElement>('world'),play=el<HTMLButtonElement>('play')
 el('close').onclick=()=>dialog.close()
-let quality=qualities.find(q=>q===localStorage.getItem('lima-quality'))??'Alto'
+let quality=qualities.find(q=>q===localStorage.getItem('lima-quality'))??'Medio'
 const params=new URLSearchParams(location.search)
 if(qualities.includes(params.get('calidad') as Quality))quality=params.get('calidad') as Quality
 
@@ -44,6 +44,7 @@ async function boot(){
   }
   function activate(value:boolean){
     playing=value;controls()
+    if(!value&&document.pointerLockElement)document.exitPointerLock()
     el('hud').hidden=!value;el('menu').hidden=value;el('open-menu').hidden=!value
     play.innerHTML='Volver al distrito <span aria-hidden="true">↗</span>'
     if(!value)viewpoint()
@@ -52,6 +53,9 @@ async function boot(){
   play.onclick=()=>{activate(true);canvas.focus()}
   el('open-menu').onclick=()=>activate(false)
   dialog.addEventListener('close',controls)
+  // Esc first releases the captured mouse; treat that as a pause.
+  document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement&&playing&&!dialog.open&&!free)activate(false)})
+  dialog.addEventListener('show',()=>{if(document.pointerLockElement)document.exitPointerLock()})
   document.querySelectorAll<HTMLElement>('[data-dialog]').forEach(b=>b.onclick=()=>{
     survey.active=false;district?.active(false,free)
     const page=b.dataset.dialog
