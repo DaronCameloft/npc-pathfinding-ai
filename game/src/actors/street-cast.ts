@@ -53,6 +53,21 @@ export class StreetCast {
     agent.fall.heading.copy(agent.root.quaternion)
     agent.hitbox.collider.setEnabled(false)
   }
+  /** Car contact with engine-driven pedestrians: fast cars knock them down. Returns hits. */
+  runOver(position: Vector3, yaw: number, halfW: number, halfL: number, speed: number) {
+    if (speed < 2.5) return 0
+    let hits = 0
+    const c = Math.cos(yaw), s = Math.sin(yaw), dir = new Vector3(Math.sin(yaw), 0, Math.cos(yaw))
+    for (const agent of this.agents.values()) {
+      if (!agent.person || agent.fall || agent.knocked) continue
+      const dx = agent.root.position.x - position.x, dz = agent.root.position.z - position.z
+      if (dx * dx + dz * dz > 64) continue
+      const lx = dx * c - dz * s, lz = dx * s + dz * c
+      if (Math.abs(lx) > halfW + .35 || Math.abs(lz) > halfL + .35) continue
+      this.strike(agent.hitbox.collider.handle, dir); hits++
+    }
+    return hits
+  }
   update(dt: number, camera: Vector3) {
     for (const agent of this.agents.values()) {
       agent.root.visible = agent.target.distanceToSquared(camera) < (agent.person ? 210 : 410) ** 2

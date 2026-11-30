@@ -19,6 +19,7 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
     onDriverFlee:(id,x,z)=>residents.flee(id,x,z),
     onMelee:(o,d,r)=>crowd?.melee(o,d,r)??false,onShot:(o,d,r)=>crowd?.shoot(o,d,r)??Infinity,
     onVehicle:(p,y,w,l,s)=>crowd?.vehicle(p,y,w,l,s)??0,
+    pedestrians:()=>crowd?crowd.walkers.filter(w=>w.down<=0&&w.person.root.visible).map(w=>w.person.root.position):[],
   })
   const residents=new Residents(foot,road,life,notice)
   // Ambient pedestrians on sidewalks and park paths (independent of the pathfinding engine).

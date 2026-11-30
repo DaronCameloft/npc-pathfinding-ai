@@ -23,6 +23,8 @@ export interface StreetOptions {
   onMelee?: (origin: Vector3, dir: Vector3, reach: number) => boolean
   onShot?: (origin: Vector3, dir: Vector3, reach: number) => number
   onVehicle?: (position: Vector3, yaw: number, halfW: number, halfL: number, speed: number) => number
+  /** Positions of ambient pedestrians the AI drivers yield to. */
+  pedestrians?: () => Vector3[]
 }
 
 const weapons = ['Puños', 'Pistola', 'Escopeta', 'Subfusil'] as const
@@ -41,6 +43,19 @@ const markGeometry = new PlaneGeometry(0.105, 0.105)
 const markMaterial = new MeshBasicMaterial({ color: 0x544e45, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 })
 const gameKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'Space',
   'KeyE', 'KeyR', 'KeyQ', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+
+/** Separating-axis test of two oriented car footprints, each grown by margin metres. */
+function overlap(pa: Vector3, ya: number, sa: { w: number; l: number }, pb: Vector3, yb: number, sb: { w: number; l: number }, margin: number) {
+  const axes = [[Math.cos(ya), -Math.sin(ya)], [Math.sin(ya), Math.cos(ya)], [Math.cos(yb), -Math.sin(yb)], [Math.sin(yb), Math.cos(yb)]]
+  const ha = [sa.w / 2 + margin / 2, sa.l / 2 + margin / 2], hb = [sb.w / 2 + margin / 2, sb.l / 2 + margin / 2]
+  const d = [pb.x - pa.x, pb.z - pa.z]
+  for (const [ax, az] of axes) {
+    const ra = ha[0] * Math.abs(axes[0][0] * ax + axes[0][1] * az) + ha[1] * Math.abs(axes[1][0] * ax + axes[1][1] * az)
+    const rb = hb[0] * Math.abs(axes[2][0] * ax + axes[2][1] * az) + hb[1] * Math.abs(axes[3][0] * ax + axes[3][1] * az)
+    if (Math.abs(d[0] * ax + d[1] * az) > ra + rb) return false
+  }
+  return true
+}
 
 export async function createStreetLife(scene: Scene, camera: PerspectiveCamera, canvas: HTMLCanvasElement, options: StreetOptions) {
   const physics = await createPhysics(options.canWalk)
@@ -101,6 +116,7 @@ export class StreetLife {
     this.cast = new StreetCast(scene, physics)
     this.traffic = new Traffic(scene, physics, options.canWalk)
     this.debris = new Debris(scene, physics)
+    if (options.pedestrians) this.traffic.pedestrians = options.pedestrians
     this.position.set(options.spawn[0], 0, options.spawn[1])
     this.avatar.root.position.copy(this.position)
     this.avatar.root.rotation.y = this.yaw + Math.PI
@@ -425,6 +441,25 @@ export class StreetLife {
     this.avatar.animate(dt, this.runSpeed, crouch, this.guarding || this.weapon > 0,
       this.boarding ? Math.sin(this.boarding.timer * Math.PI * 2) : this.attackTime / 0.28, this.combo, this.weapon, this.position.y > .05)
   }
+  /**
+   * Crash detection with AI traffic: just before contact (footprints within ~0.7 m and closing faster
+   * than 2 m/s) the other car becomes a full physical vehicle, so Rapier resolves a mass-based impact.
+   */
+  private collideTraffic(car: StreetCar) {
+    const a = car.model.root, va = car.physics.body.linvel()
+    for (const other of this.traffic.cars) {
+      if (other === car || !other.lane) continue
+      const b = other.model.root, dx = b.position.x - a.position.x, dz = b.position.z - a.position.z, d = Math.hypot(dx, dz)
+      if (d > 9) continue
+      const yb = other.lane.yaw, vb = { x: Math.sin(yb) * other.lane.speed, z: Math.cos(yb) * other.lane.speed }
+      const closing = ((va.x - vb.x) * dx + (va.z - vb.z) * dz) / (d || 1)
+      if (closing < 2) continue
+      if (!overlap(a.position, a.rotation.y, car.model.spec, b.position, yb, other.model.spec, .7)) continue
+      this.traffic.wreck(other)
+      this.options.onCrime?.(1)
+      this.sound.impact(b, false)
+    }
+  }
   /** Pushes the player out of any car footprint (cars never swallow pedestrians). */
   private separate() {
     const p = this.position
@@ -502,6 +537,7 @@ export class StreetLife {
     this.physics.stream(this.position.x, this.position.z)
     this.traffic.tick(dt, this.position, car)
     if (!this.driving) this.separate()
+    if (car) this.collideTraffic(car)
     this.previousTime += dt
     while (this.previousTime >= 1 / 60) {
       for (const item of this.traffic.cars) {
@@ -524,8 +560,16 @@ export class StreetLife {
         item.rolled = true
         this.options.onBlock?.(item.model.root.position.x, item.model.root.position.z)
       }
+      // Any loose car (wrecked or driven) runs people over and knocks street furniture.
+      if (item !== this.driving && speed > 2.5) {
+        const r = item.model.root
+        this.options.onVehicle?.(r.position, r.rotation.y, item.model.spec.w / 2, item.model.spec.l / 2, speed)
+        this.cast.runOver(r.position, r.rotation.y, item.model.spec.w / 2, item.model.spec.l / 2, speed)
+        this.debris.car(r.position, r.rotation.y, item.model.spec.w / 2, item.model.spec.l / 2, axis.set(velocity.x, 0, velocity.z))
+      }
       if (item === this.driving) {
         this.runSpeed = speed
+        if (this.cast.runOver(item.model.root.position, item.model.root.rotation.y, item.model.spec.w / 2, item.model.spec.l / 2, speed)) this.options.onCrime?.(3)
         const r = item.model.root, hits = this.options.onVehicle?.(r.position, r.rotation.y, item.model.spec.w / 2, item.model.spec.l / 2, speed) ?? 0
         if (hits) { this.options.onCrime?.(3); this.sound.impact(r, false); this.options.onMessage?.('¡Atropello!') }
         // Street furniture: knocked props take some momentum from the car.

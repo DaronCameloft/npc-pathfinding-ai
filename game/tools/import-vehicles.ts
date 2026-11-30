@@ -113,7 +113,12 @@ async function convert(dir: string, spec: Spec) {
     }
     area.set(f.mat, (area.get(f.mat) ?? 0) + a)
   }
-  const paint = [...area].sort((a, b) => b[1] - a[1])[0]?.[0]
+  const ranked = [...area].sort((a, b) => b[1] - a[1])
+  if (process.env.DEBUG_PAINT) console.info(spec.id, ranked.slice(0, 5).map(([m, a]) => (m?.getName() ?? '-') + ' ' + a.toFixed(1) + 'm² ' + (m?.getBaseColorFactor().map(v => v.toFixed(2)).join(',') ?? '')).join(' | '))
+  // Prefer a material named like body paint (interiors can be larger); fall back to the largest.
+  const named = ranked.find(([m]) => m && /paint|body|carroc|exterior|lack/i.test(m.getName()) && !/black|interior|inner|negro|chrome|carbon|sign/i.test(m.getName()))
+  const paint = (named ?? ranked[0])?.[0]
+  if (process.env.DEBUG_PAINT) console.info('  pintura:', paint?.getName())
   for (const f of flats) if (f.mat === paint && f.group === 'opaque') for (let i = 2; i < f.pbr.length; i += 3) f.pbr[i] = 1
   // 4. Wheels: find the tyre radius from the lowest geometry near each corner.
   const r = Math.max(.3, Math.min(.5, H * .205))

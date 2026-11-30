@@ -11,7 +11,7 @@ export interface Road { points: Point[]; width: number; kind: string; oneWay: bo
 /** One directed lane segment of the road graph. */
 interface Edge { a: Point; b: Point; to: string; len: number; ux: number; uz: number; offset: number; speed: number; out: Edge[]; half: number; oneWay: boolean }
 interface Lane { edge: Edge; s: number; speed: number; factor: number; yaw: number }
-export type StreetCar = { model: CarModel; physics: VehicleBody; lane?: Lane; driver?: Object3D; occupied: boolean; rolled: boolean; previousSpeed: number }
+export type StreetCar = { model: CarModel; physics: VehicleBody; lane?: Lane; driver?: Object3D; occupied: boolean; rolled: boolean; previousSpeed: number; wrecked?: boolean }
 
 const prototypes = new Map<string, CarModel>()
 const driverModels = new Map<number, Object3D>()
@@ -107,7 +107,7 @@ export class Traffic {
     lane.edge = edge; lane.s = s; lane.speed = edge.speed * .6
     lane.yaw = Math.atan2(edge.ux, edge.uz)
     const [x, z] = this.pose(edge, s)
-    car.model.root.position.set(x, 0, z); car.model.root.rotation.y = lane.yaw
+    car.model.root.position.set(x, 0, z); car.model.root.rotation.set(0, lane.yaw, 0)
     this.physics.poseCar(car.physics, x, z, lane.yaw)
   }
   private pose(e: Edge, s: number): Point {
@@ -150,6 +150,19 @@ export class Traffic {
     this.initialized = this.cars.length > 0
   }
 
+  /** Pedestrian positions the AI drivers must yield to (ambient crowd). */
+  pedestrians: () => Vector3[] = () => []
+  /** A crash turns an AI car into a full physical vehicle carrying its current velocity. */
+  wreck(car: StreetCar) {
+    if (!car.lane) return
+    const speed = car.lane.speed, yaw = car.lane.yaw
+    car.lane = undefined; car.wrecked = true
+    car.model.roof.scale.z = Math.min(car.model.roof.scale.z, .95)
+    car.model.lod?.(false)
+    this.physics.drive(car.physics, car.model)
+    car.physics.body.setLinvel({ x: Math.sin(yaw) * speed, y: 0, z: Math.cos(yaw) * speed }, true)
+    car.previousSpeed = speed
+  }
   nearest(position: Vector3, range = 3.9) {
     let nearest: StreetCar | undefined
     let min = range
@@ -172,7 +185,17 @@ export class Traffic {
     this.clock += dt
     signalClock.value = this.clock
     for (const car of this.cars) car.model.lod?.(car !== driving && car.model.root.position.distanceToSquared(player) > 70 ** 2)
+    // Wrecks far behind the player are towed away: repaired and put back on a lane.
+    for (const car of this.cars) if (car.wrecked && car !== driving && car.model.root.position.distanceToSquared(player) > 200 ** 2) {
+      const at = this.pick(player, 140, 260); if (!at) continue
+      if (car.physics.controller) { this.physics.world.removeVehicleController(car.physics.controller); car.physics.controller = undefined }
+      car.physics.body.setBodyType(this.physics.R.RigidBodyType.KinematicPositionBased, true)
+      car.model.roof.scale.z = 1; car.rolled = false; car.wrecked = false
+      car.lane = { edge: at.e, s: at.s, speed: 0, factor: .85 + Math.random() * .3, yaw: 0 }
+      this.place(car, at.e, at.s)
+    }
     const active = this.cars.filter(c => c.lane && c !== driving)
+    const walkers = this.pedestrians()
     for (const car of active) {
       const lane = car.lane!, e = lane.edge, pos = car.model.root.position
       // Recycle cars that fell far behind the player.
@@ -194,6 +217,11 @@ export class Traffic {
         if (gap < 22) desired = Math.min(desired, Math.max(0, (gap - 7) * .9))
       }
       ahead.set(Math.sin(lane.yaw), 0, Math.cos(lane.yaw))
+      // Yield to people crossing in front (crosswalks and corners).
+      for (const p of walkers) {
+        const dx = p.x - pos.x, dz = p.z - pos.z, along = dx * ahead.x + dz * ahead.z
+        if (along > 0 && along < 11 && Math.abs(dx * ahead.z - dz * ahead.x) < 1.7) desired = Math.min(desired, Math.max(0, (along - 4.5) * .9))
+      }
       const toPlayer = player.clone().sub(pos), along = toPlayer.dot(ahead)
       if ((along > 0 && along < 9 && Math.abs(toPlayer.cross(ahead).y) < 2.2) || (driving && driving.model.root.position.distanceToSquared(pos) < 49)) desired = 0
       lane.speed += Math.max(-7 * dt, Math.min(2.6 * dt, desired - lane.speed))
