@@ -18,7 +18,11 @@ export class StreetPhysics {
   readonly world
   private readonly floor
   private readonly tiles = new Map<string, RigidBody>()
-  private readonly statics = new Map<string, { x: number; z: number; yaw: number; hw: number; hl: number; hh: number }[]>()
+  private readonly statics = new Map<string, { x: number; z: number; yaw: number; hw: number; hl: number; hh: number; id?: number }[]>()
+  private readonly staticCollider = new Map<number, Collider>()
+  private readonly colliderStatic = new Map<number, number>()
+  private readonly tileStatics = new Map<string, number[]>()
+  private readonly removed = new Set<number>()
   private center = ''
 
   constructor(readonly R: Library, private canWalk: (x: number, z: number) => boolean) {
@@ -28,7 +32,7 @@ export class StreetPhysics {
   }
 
   /** Static boxes (parked cars) created with the streamed tiles they fall in. */
-  addStatics(boxes: { x: number; z: number; yaw: number; hw: number; hl: number; hh: number }[]) {
+  addStatics(boxes: { x: number; z: number; yaw: number; hw: number; hl: number; hh: number; id?: number }[]) {
     for (const b of boxes) {
       const k = Math.floor(b.x / 24) + ',' + Math.floor(b.z / 24)
       let l = this.statics.get(k); if (!l) this.statics.set(k, l = []); l.push(b)
@@ -61,16 +65,41 @@ export class StreetPhysics {
           }
         }
       }
+      const ids: number[] = []
       for (const b of this.statics.get(key) ?? []) {
-        this.world.createCollider(this.R.ColliderDesc.cuboid(b.hw, b.hh, b.hl).setTranslation(b.x, b.hh, b.z)
+        if (b.id !== undefined && this.removed.has(b.id)) continue
+        const collider = this.world.createCollider(this.R.ColliderDesc.cuboid(b.hw, b.hh, b.hl).setTranslation(b.x, b.hh, b.z)
           .setRotation({ x: 0, y: Math.sin(b.yaw / 2), z: 0, w: Math.cos(b.yaw / 2) }).setFriction(.6), body)
+        if (b.id !== undefined) { this.staticCollider.set(b.id, collider); this.colliderStatic.set(collider.handle, b.id); ids.push(b.id) }
       }
+      this.tileStatics.set(key, ids)
       this.tiles.set(key, body)
     }
     for (const [key, body] of this.tiles) {
-      if (!keep.has(key)) { this.world.removeRigidBody(body); this.tiles.delete(key) }
+      if (!keep.has(key)) {
+        for (const id of this.tileStatics.get(key) ?? []) { const col = this.staticCollider.get(id); if (col) this.colliderStatic.delete(col.handle); this.staticCollider.delete(id) }
+        this.tileStatics.delete(key); this.world.removeRigidBody(body); this.tiles.delete(key)
+      }
     }
   }
+  /** Breakable props: drop / bring back the static collider of an obstacle id. */
+  removeStatic(id: number) {
+    this.removed.add(id)
+    const col = this.staticCollider.get(id)
+    if (col) { this.colliderStatic.delete(col.handle); this.world.removeCollider(col, false); this.staticCollider.delete(id) }
+  }
+  restoreStatic(id: number) {
+    this.removed.delete(id)
+    for (const [key, list] of this.statics) {
+      const b = list.find(s => s.id === id), body = this.tiles.get(key)
+      if (!b || !body) continue
+      const collider = this.world.createCollider(this.R.ColliderDesc.cuboid(b.hw, b.hh, b.hl).setTranslation(b.x, b.hh, b.z)
+        .setRotation({ x: 0, y: Math.sin(b.yaw / 2), z: 0, w: Math.cos(b.yaw / 2) }).setFriction(.6), body)
+      this.staticCollider.set(id, collider); this.colliderStatic.set(collider.handle, id); this.tileStatics.get(key)?.push(id)
+    }
+  }
+  staticId(colliderHandle: number) { return this.colliderStatic.get(colliderHandle) }
+
   carBody(model: CarModel, x: number, z: number, yaw: number): VehicleBody {
     const offset = model.wheelRadius + 0.27
     const desc = this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x, offset, z)

@@ -1,6 +1,7 @@
 import earcut from 'earcut'
 import { BoxGeometry, CylinderGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PlaneGeometry, BufferGeometry, DoubleSide } from 'three/webgpu'
 import { StreetShapes, Surface } from './geometry'
+import { registerBreakable } from '../physics/debris'
 import { POI, type Point } from './geography'
 import type { CityIndex, Street } from './city-index'
 import {
@@ -110,12 +111,13 @@ export function buildTerrain(index: CityIndex) {
   function lamp(x: number, z: number, yaw: number, tall: boolean) {
     const y = groundY(x, z), h = tall ? 9 : 7.2, arm = tall ? 2.2 : 1.6
     lamps.push([x, z])
-    furniture.put(pole, metal, x, y + h / 2, z, .11, h, .11, '#5d6266')
+    const hPole = furniture.put(pole, metal, x, y + h / 2, z, .11, h, .11, '#5d6266')
     const ax = x + Math.sin(yaw) * arm / 2, az = z + Math.cos(yaw) * arm / 2
-    furniture.put(bar, metal, ax, y + h - .1, az, .07, .07, arm, '#5d6266', yaw)
+    const hArm = furniture.put(bar, metal, ax, y + h - .1, az, .07, .07, arm, '#5d6266', yaw)
     const hx = x + Math.sin(yaw) * arm, hz = z + Math.cos(yaw) * arm
-    furniture.put(bar, head, hx, y + h - .18, hz, .34, .12, .72, '#ffffff', yaw)
-    pools.put(poolGeo, poolMat, hx, y + .12, hz, 15, 15, 1, '#ffffff', 0, 0, -Math.PI / 2)
+    const hHead = furniture.put(bar, head, hx, y + h - .18, hz, .34, .12, .72, '#ffffff', yaw)
+    const hPool = pools.put(poolGeo, poolMat, hx, y + .12, hz, 15, 15, 1, '#ffffff', 0, 0, -Math.PI / 2)
+    registerBreakable('lamp', x, y, z, yaw, h, [hPole, hArm, hHead, hPool], arm)
     return [x, y + h - 1.3, z]
   }
 

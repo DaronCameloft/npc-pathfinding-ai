@@ -1,6 +1,7 @@
 import { BufferGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, SphereGeometry } from 'three/webgpu'
 import { float, fract, mix, positionWorld, step, uv, vec3, vec4 } from 'three/tsl'
 import { box, StreetShapes } from './geometry'
+import { registerBreakable } from '../physics/debris'
 import type { Point } from './geography'
 import type { CityIndex } from './city-index'
 import { noise2 } from '../render/noise'
@@ -82,15 +83,13 @@ export function buildParks(index: CityIndex, groundY: (x: number, z: number) => 
   }
   for (const [x, z] of index.bins ?? []) {
     const y = groundY(x, z)
-    shapes.put(box, plain, x, y + .42, z, .46, .84, .46, '#5c7f2c')
-    shapes.put(box, plain, x, y + .86, z, .5, .06, .5, '#3f5a1d')
+    registerBreakable('bin', x, y, z, 0, .9, [shapes.put(box, plain, x, y + .42, z, .46, .84, .46, '#5c7f2c'), shapes.put(box, plain, x, y + .86, z, .5, .06, .5, '#3f5a1d')])
   }
   function lamp(x: number, z: number) {
     const y = groundY(x, z)
     lamps.push([x, z])
-    shapes.put(pole, iron, x, y + .25, z, .14, .5, .14, '#ffffff')
-    shapes.put(pole, iron, x, y + 2.1, z, .06, 3.6, .06, '#ffffff')
-    shapes.put(ball, globe, x, y + 4.1, z, .24, .24, .24, '#ffffff')
+    registerBreakable('globe', x, y, z, 0, 3.9, [shapes.put(pole, iron, x, y + .25, z, .14, .5, .14, '#ffffff'),
+      shapes.put(pole, iron, x, y + 2.1, z, .06, 3.6, .06, '#ffffff'), shapes.put(ball, globe, x, y + 4.1, z, .24, .24, .24, '#ffffff')])
   }
   for (const [x, z] of index.lamps ?? []) lamp(x, z)
   const rails = new Strips(), beds = new Strips()

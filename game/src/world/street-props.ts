@@ -1,6 +1,7 @@
 import { BoxGeometry, CanvasTexture, CircleGeometry, CylinderGeometry, DoubleSide, Group, InstancedBufferAttribute, InstancedMesh, MeshStandardMaterial, MeshStandardNodeMaterial, Object3D, PlaneGeometry, SphereGeometry, SRGBColorSpace } from 'three/webgpu'
 import { attribute, float, floor, fract, length, mix, mod, positionWorld, step, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { box, StreetShapes } from './geometry'
+import { registerBreakable } from '../physics/debris'
 import type { Point } from './geography'
 import type { CityIndex, Street } from './city-index'
 import { noise2 } from '../render/noise'
@@ -170,7 +171,7 @@ export function buildStreetProps(index: CityIndex, groundY: (x: number, z: numbe
       }
       if (!avenue) while (nextBin < travelled + len) {
         const t = nextBin - travelled
-        if (inner(t) && hashed(nextBin * 3) < .45) { const [x, z] = P(t, half + .6), y = groundY(x, z); shapes.put(box, plain, x, y + .45, z, .45, .9, .45, '#2f6b39'); shapes.put(box, plain, x, y + .92, z, .5, .05, .5, '#244f2b') }
+        if (inner(t) && hashed(nextBin * 3) < .45) { const [x, z] = P(t, half + .6), y = groundY(x, z); registerBreakable('bin', x, y, z, 0, .9, [shapes.put(box, plain, x, y + .45, z, .45, .9, .45, '#2f6b39'), shapes.put(box, plain, x, y + .92, z, .5, .05, .5, '#244f2b')]) }
         nextBin += 65
       }
       // Speed bump mid-block on longer residential segments.

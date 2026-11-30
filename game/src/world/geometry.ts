@@ -1,11 +1,16 @@
-import { BoxGeometry, BufferGeometry, Color, CylinderGeometry, Float32BufferAttribute, Group, InstancedMesh, Material, Mesh, Object3D, SphereGeometry } from 'three/webgpu'
+import { BoxGeometry, BufferGeometry, Color, CylinderGeometry, Float32BufferAttribute, Group, InstancedMesh, Material, Matrix4, Mesh, Object3D, SphereGeometry } from 'three/webgpu'
 
 export const box = new BoxGeometry()
 export const round = new SphereGeometry(1, 12, 9)
 export const cylinder = new CylinderGeometry(1, 1, 1, 12)
 export const cone = new CylinderGeometry(0, 1, 1, 12)
 interface Placement { x:number, y:number, z:number, w:number, h:number, d:number, yaw:number, roll:number, pitch:number, color:string }
-interface Batch { geometry:BufferGeometry, material:Material, placements:Placement[] }
+interface Batch { geometry:BufferGeometry, material:Material, placements:Placement[], handles:InstanceHandle[] }
+/** Where one placed shape ended up, so it can be hidden (and restored) after finish(). */
+export interface InstanceHandle { mesh?: InstancedMesh; index: number; matrix?: Matrix4 }
+const zero = new Matrix4().makeScale(0, 0, 0)
+export function hideInstance(h: InstanceHandle) { if (h.mesh) { h.mesh.setMatrixAt(h.index, zero); h.mesh.instanceMatrix.needsUpdate = true } }
+export function showInstance(h: InstanceHandle) { if (h.mesh && h.matrix) { h.mesh.setMatrixAt(h.index, h.matrix); h.mesh.instanceMatrix.needsUpdate = true } }
 
 /** Instance by region as well as by material so each block can be culled independently. */
 export class StreetShapes {
@@ -17,14 +22,17 @@ export class StreetShapes {
     const id = [g.id, m.id, Math.floor(x / this.region), Math.floor(z / this.region)].join('/')
     let batch = this.batches.get(id)
     if (!batch) {
-      batch = { geometry:g, material:m, placements:[] }
+      batch = { geometry:g, material:m, placements:[], handles:[] }
       this.batches.set(id,batch)
     }
     batch.placements.push({x,y,z,w,h,d,color,yaw,roll,pitch})
+    const handle: InstanceHandle = { index: batch.placements.length - 1 }
+    batch.handles.push(handle)
+    return handle
   }
   finish(parent:Group) {
     const dummy = new Object3D(), color = new Color()
-    for (const {geometry, material, placements} of this.batches.values()) {
+    for (const {geometry, material, placements, handles} of this.batches.values()) {
       const mesh = new InstancedMesh(geometry, material, placements.length)
       for (let i = 0; i < placements.length; i++) {
         const a = placements[i]
@@ -34,6 +42,7 @@ export class StreetShapes {
         dummy.updateMatrix()
         mesh.setMatrixAt(i,dummy.matrix)
         mesh.setColorAt(i,color.set(a.color))
+        handles[i].mesh = mesh; handles[i].matrix = dummy.matrix.clone()
       }
       mesh.computeBoundingSphere()
       mesh.castShadow = true

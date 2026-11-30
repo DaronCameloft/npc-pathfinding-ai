@@ -2,6 +2,7 @@ import { BoxGeometry, CircleGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial
   PerspectiveCamera, PlaneGeometry, Quaternion, Scene, SpotLight, Vector3 } from 'three/webgpu'
 import { StreetAudio } from '../core/audio'
 import { createPhysics, StreetPhysics } from '../physics/street-world'
+import { Debris } from '../physics/debris'
 import { makePerson } from './models'
 import { makeAnimatedPerson } from './people'
 import { AgentKind, StreetCast } from './street-cast'
@@ -51,6 +52,7 @@ export class StreetLife {
   private sound: StreetAudio
   private cast: StreetCast
   private traffic: Traffic
+  private debris: Debris
   private held = new Set<string>()
   private events = new AbortController()
   private active = false
@@ -98,6 +100,7 @@ export class StreetLife {
     this.sound = new StreetAudio(camera)
     this.cast = new StreetCast(scene, physics)
     this.traffic = new Traffic(scene, physics, options.canWalk)
+    this.debris = new Debris(scene, physics)
     this.position.set(options.spawn[0], 0, options.spawn[1])
     this.avatar.root.position.copy(this.position)
     this.avatar.root.rotation.y = this.yaw + Math.PI
@@ -361,6 +364,7 @@ export class StreetLife {
       const reach = this.combo === 2 ? 2.15 : 1.75
       const hit = this.physics.ray(origin, view, reach)
       if (hit?.collider.isSensor()) { this.cast.strike(hit.collider.handle, view); this.options.onCrime?.(1) }
+      else if (hit && this.debris.strike(hit.collider.handle, view, this.combo === 2 ? 60 : 35)) this.sound.impact(this.avatar.root, false)
       else if (this.options.onMelee?.(origin, view, reach)) { this.options.onCrime?.(1); this.sound.impact(this.avatar.root, false) }
     }
   }
@@ -370,6 +374,7 @@ export class StreetLife {
     const body = this.options.onShot?.(from, direction, hit ? hit.timeOfImpact : reach) ?? Infinity
     if (body < Infinity) { this.options.onCrime?.(2); return }
     if (!hit) return
+    if (this.debris.strike(hit.collider.handle, direction, this.weapon === 2 ? 90 : 45)) return
     this.cast.strike(hit.collider.handle, direction)
     if (hit.collider.isSensor()) return
     const mark = this.marks.length < 36 ? new Mesh(markGeometry, markMaterial) : this.marks[this.marksCursor++ % 36]
@@ -523,6 +528,13 @@ export class StreetLife {
         this.runSpeed = speed
         const r = item.model.root, hits = this.options.onVehicle?.(r.position, r.rotation.y, item.model.spec.w / 2, item.model.spec.l / 2, speed) ?? 0
         if (hits) { this.options.onCrime?.(3); this.sound.impact(r, false); this.options.onMessage?.('¡Atropello!') }
+        // Street furniture: knocked props take some momentum from the car.
+        const v = item.physics.body.linvel(), knocked = this.debris.car(r.position, r.rotation.y, item.model.spec.w / 2, item.model.spec.l / 2, axis.set(v.x, 0, v.z))
+        if (knocked) {
+          const keep = Math.max(.55, 1 - knocked / item.physics.body.mass())
+          item.physics.body.setLinvel({ x: v.x * keep, y: v.y, z: v.z * keep }, true)
+          this.sound.impact(r, false)
+        }
         this.position.copy(item.model.root.position)
         if (this.avatar.root.visible) {
           this.avatar.root.position.copy(item.model.root.position)
@@ -530,6 +542,7 @@ export class StreetLife {
         }
       }
     }
+    this.debris.update(dt, this.position)
     this.sound.update(this.runSpeed)
     this.updateCamera(dt)
   }
