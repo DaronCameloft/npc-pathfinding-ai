@@ -29,7 +29,9 @@ for(const [key,{x,z,items}] of groups) {
   })
   chunks.push({x,z,url:'/city/'+file,masses})
 }
-await writeFile(new URL('index.json',cityDir),JSON.stringify({attribution:'© OpenStreetMap contributors (ODbL); GHSL © European Union (CC BY 4.0)',...city,chunks})+'\n')
+// Building footprints (0.1 m) for the game's own collision layer (src/world/collision.ts).
+const footprints=buildings.filter(b=>b.kind!==6).map(b=>b.ring.map(p=>[r1(p[0]),r1(p[1])]))
+await writeFile(new URL('index.json',cityDir),JSON.stringify({attribution:'© OpenStreetMap contributors (ODbL); GHSL © European Union (CC BY 4.0)',...city,footprints,chunks})+'\n')
 const estimated=buildings.filter(b=>b.estimated).length
 console.info(buildings.length,'edificios en',chunks.length,'sectores GLB ·',estimated,'alturas estimadas')
 const retained=new Set(chunks.map(c=>c.url))

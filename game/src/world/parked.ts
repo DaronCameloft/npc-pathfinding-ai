@@ -2,7 +2,7 @@ import { BufferGeometry, Color, Float32BufferAttribute, Group, InstancedMesh, Ma
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { makeCar, vehicleSpecs } from '../actors/models'
 import { Vector3 } from 'three/webgpu'
-import { IMPORTED, importedLod, importedSpec, PAINTS } from '../actors/vehicles'
+import { IMPORTED, importedCar, importedLod, importedSpec, PAINTS } from '../actors/vehicles'
 
 /** Parked-car obstacle for the physics world: centre, yaw and half extents. */
 export interface Obstacle { x: number; z: number; yaw: number; hw: number; hl: number; hh: number }
@@ -47,6 +47,9 @@ export function buildParked(spots: [number, number, number][], groundY: (x: numb
   const group = new Group(), dummy = new Object3D(), obstacles: Obstacle[] = []
   const material = new MeshStandardMaterial({ vertexColors: true, roughness: .42, metalness: .1 })
   const byType = new Map<number, Matrix4[]>(), regionsList: { mesh: InstancedMesh; x: number; z: number }[] = []
+  /** Every bay remembers its instance so a full-detail car can take its place up close. */
+  interface Bay { x: number; z: number; yaw: number; type: number; variant: number; matrix: Matrix4; mesh?: InstancedMesh; index: number; car?: Group }
+  const bays: Bay[] = [], byMatrix = new Map<Matrix4, Bay>()
   const variantPaint = (type: number, v: number) => PAINTS[(type * 3 + v * 4) % PAINTS.length]
   spots.forEach(([x, z, yaw], i) => {
     const h = Math.abs(Math.sin(i * 12.9898 + x) * 43758.5453)
@@ -57,7 +60,8 @@ export function buildParked(spots: [number, number, number][], groundY: (x: numb
     dummy.position.set(x, groundY(x, z), z); dummy.rotation.set(0, yaw, 0); dummy.updateMatrix()
     const k = type * 10 + variant
     let list = byType.get(k); if (!list) byType.set(k, list = [])
-    list.push(dummy.matrix.clone())
+    const matrix = dummy.matrix.clone(); list.push(matrix)
+    const bay: Bay = { x, z, yaw, type, variant, matrix, index: -1 }; bays.push(bay); byMatrix.set(matrix, bay)
     obstacles.push({ x, z, yaw, hw: spec.w / 2, hl: spec.l / 2, hh: spec.h / 2 })
   })
   for (const [k, matrices] of byType) {
@@ -71,12 +75,39 @@ export function buildParked(spots: [number, number, number][], groundY: (x: numb
     const geometry = bake(type, variantPaint(type, variant))
     for (const list of regions.values()) {
       const mesh = new InstancedMesh(geometry, material, list.length)
-      list.forEach((m, i) => mesh.setMatrixAt(i, m))
+      list.forEach((m, i) => { mesh.setMatrixAt(i, m); const b = byMatrix.get(m); if (b) { b.mesh = mesh; b.index = i } })
       mesh.computeBoundingSphere(); mesh.castShadow = true; mesh.receiveShadow = true
       group.add(mesh)
       regionsList.push({ mesh, x: (Math.floor(list[0].elements[12] / 150) + .5) * 150, z: (Math.floor(list[0].elements[14] / 150) + .5) * 150 })
     }
   }
   console.info(spots.length, 'autos estacionados')
-  return { group, obstacles, update(camera: Vector3, reach = 220) { for (const r of regionsList) r.mesh.visible = Math.hypot(camera.x - r.x, camera.z - r.z) < reach + 106 } }
+  // Near pool: real models (glass, wheels, full materials) for the bays closest to the camera.
+  const hidden = new Matrix4().makeScale(0, 0, 0), pool = new Map<string, Group[]>(), active = new Set<Bay>()
+  const grid = new Map<string, Bay[]>()
+  for (const b of bays) { const k = Math.floor(b.x / 50) + ',' + Math.floor(b.z / 50); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(b) }
+  function release(b: Bay) {
+    if (!b.car) return
+    b.car.removeFromParent(); const k = b.type + '/' + b.variant; let l = pool.get(k); if (!l) pool.set(k, l = []); l.push(b.car); b.car = undefined
+    if (b.mesh) { b.mesh.setMatrixAt(b.index, b.matrix); b.mesh.instanceMatrix.needsUpdate = true }
+    active.delete(b)
+  }
+  function acquire(b: Bay) {
+    if (b.type < 6) return
+    const k = b.type + '/' + b.variant
+    const car = pool.get(k)?.pop() ?? importedCar(IMPORTED[b.type - 6], variantPaint(b.type, b.variant))?.root
+    if (!car) return
+    car.position.set(b.x, b.matrix.elements[13], b.z); car.rotation.set(0, b.yaw, 0)
+    group.add(car); b.car = car; active.add(b)
+    if (b.mesh) { b.mesh.setMatrixAt(b.index, hidden); b.mesh.instanceMatrix.needsUpdate = true }
+  }
+  return { group, obstacles, update(camera: Vector3, reach = 220) {
+    for (const r of regionsList) r.mesh.visible = Math.hypot(camera.x - r.x, camera.z - r.z) < reach + 106
+    for (const b of [...active]) if (Math.hypot(b.x - camera.x, b.z - camera.z) > 55) release(b)
+    const near: Bay[] = []
+    const cx = Math.floor(camera.x / 50), cz = Math.floor(camera.z / 50)
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const b of grid.get((cx + i) + ',' + (cz + j)) ?? []) if (!b.car && Math.hypot(b.x - camera.x, b.z - camera.z) < 45) near.push(b)
+    near.sort((a, b) => Math.hypot(a.x - camera.x, a.z - camera.z) - Math.hypot(b.x - camera.x, b.z - camera.z))
+    for (const b of near.slice(0, Math.max(0, 16 - active.size))) acquire(b)
+  } }
 }

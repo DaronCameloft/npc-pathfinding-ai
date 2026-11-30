@@ -35,8 +35,8 @@ export class StreetPhysics {
     }
   }
 
-  // A small moving patch mirrors the server map's terrain for contact, camera and hit queries.
-  // Sample at cell centers and combine adjacent blocked cells into one box per run.
+  // A small moving patch of colliders around the player, built from the game's collision layer
+  // (sampled at 1 m) plus static obstacles. Adjacent solid samples merge into one box per run.
   stream(x: number, z: number) {
     const tx = Math.floor(x / 24), tz = Math.floor(z / 24)
     const center = tx + ',' + tz
@@ -48,15 +48,15 @@ export class StreetPhysics {
       keep.add(key)
       if (this.tiles.has(key)) continue
       const body = this.world.createRigidBody(this.R.RigidBodyDesc.fixed())
-      for (let row = 0; row < 12; row++) {
-        const cellZ = j * 24 + row * 2 + 1
+      for (let row = 0; row < 24; row++) {
+        const cellZ = j * 24 + row + .5
         let start = -1
-        for (let col = 0; col <= 12; col++) {
-          const blocked = col < 12 && !this.canWalk(i * 24 + col * 2 + 1, cellZ)
+        for (let col = 0; col <= 24; col++) {
+          const blocked = col < 24 && !this.canWalk(i * 24 + col + .5, cellZ)
           if (blocked && start < 0) start = col
           if (!blocked && start >= 0) {
-            this.world.createCollider(this.R.ColliderDesc.cuboid(col - start, 3, 1)
-              .setTranslation(i * 24 + col + start, 3, cellZ), body)
+            this.world.createCollider(this.R.ColliderDesc.cuboid((col - start) / 2, 3, .5)
+              .setTranslation(i * 24 + (col + start) / 2, 3, cellZ), body)
             start = -1
           }
         }
@@ -71,7 +71,6 @@ export class StreetPhysics {
       if (!keep.has(key)) { this.world.removeRigidBody(body); this.tiles.delete(key) }
     }
   }
-
   carBody(model: CarModel, x: number, z: number, yaw: number): VehicleBody {
     const offset = model.wheelRadius + 0.27
     const desc = this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x, offset, z)

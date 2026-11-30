@@ -7,6 +7,7 @@ import { buildLandmarks } from '../world/landmarks'
 import { buildVegetation } from '../world/vegetation'
 import { buildParked } from '../world/parked'
 import { buildParks } from '../world/parks'
+import { Collision } from '../world/collision'
 import { loadVehicles, vehicleNight } from '../actors/vehicles'
 import { loadPeople } from '../actors/people'
 import { streamBuildings } from './chunks'
@@ -56,6 +57,12 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   terrain.lights([...landmarks.lamps,...parks.lamps])
   const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY,index.parkTrees??[])
   const parked=buildParked(terrain.parking,terrain.groundY)
+  const collision=new Collision(index.footprints??[],terrain.edge)
+  // Small static obstacles: trunks, poles, benches and bins (plus the parked cars).
+  const trunk=(r:number)=>([x,z]:number[])=>({x,z,yaw:0,hw:r,hh:3,hl:r})
+  const obstacles=[...parked.obstacles,...[...index.trees,...(index.parkTrees??[]),...(index.palms??[]),...terrain.verges].map(trunk(.32)),
+    ...[...terrain.lamps,...parks.lamps].map(trunk(.13)),...(index.bins??[]).map(trunk(.26)),
+    ...(index.benches??[]).map(([x,z,yaw])=>({x,z,yaw,hw:.98,hh:.3,hl:.26}))]
   scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group)
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
@@ -156,7 +163,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     if(effects)effects.render()
     else renderer.render(scene,camera)
   }
-  return {scene,camera,index,edge:terrain.edge,obstacles:parked.obstacles,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
+  return {scene,camera,index,edge:terrain.edge,obstacles,collision,parkedCars:parked,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
     setTimeScale:(s:number)=>{timeScale=s},sun:direction,dispose:()=>{
     disposed=true;observer.disconnect();buildings.dispose();env?.dispose();asphalt.dispose();effects?.dispose();renderer.dispose()
   }}

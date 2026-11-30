@@ -388,7 +388,9 @@ export class StreetLife {
       const p = this.position
       forward.copy(this.velocity).setY(0).normalize()
       origin.copy(p); origin.y += 0.83
-      const near = this.physics.ray(origin, forward, 0.34 + this.runSpeed * dt, undefined, false)
+      // A hit at distance ~0 means we start inside a collider (a car drove into us): never block then.
+      const hit = this.physics.ray(origin, forward, 0.34 + this.runSpeed * dt, undefined, false)
+      const near = hit && hit.timeOfImpact > 0.02 ? hit : undefined
       if (!near) {
         const dx = this.velocity.x * dt, dz = this.velocity.z * dt
         if (this.options.canWalk(p.x + dx, p.z)) p.x += dx; else this.velocity.x *= 0.2
@@ -408,6 +410,23 @@ export class StreetLife {
     this.avatar.root.position.copy(this.position)
     this.avatar.animate(dt, this.runSpeed, crouch, this.guarding || this.weapon > 0,
       this.boarding ? Math.sin(this.boarding.timer * Math.PI * 2) : this.attackTime / 0.28, this.combo, this.weapon, this.position.y > .05)
+  }
+  /** Pushes the player out of any car footprint (cars never swallow pedestrians). */
+  private separate() {
+    const p = this.position
+    for (const item of this.traffic.cars) {
+      const root = item.model.root, { w, l } = item.model.spec
+      const dx = p.x - root.position.x, dz = p.z - root.position.z
+      if (dx * dx + dz * dz > 49) continue
+      const yaw = root.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw)
+      // Car local axes: x to the side, z forward.
+      const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = w / 2 + .32, hl = l / 2 + .32
+      if (Math.abs(lx) >= hw || Math.abs(lz) >= hl) continue
+      const px = hw - Math.abs(lx), pz = hl - Math.abs(lz)
+      const ox = px < pz ? Math.sign(lx || 1) * hw : lx, oz = px < pz ? lz : Math.sign(lz || 1) * hl
+      p.x = root.position.x + ox * c + oz * s; p.z = root.position.z - ox * s + oz * c
+      this.avatar.root.position.copy(p)
+    }
   }
   private updateCamera(dt: number) {
     const car = this.driving
@@ -468,6 +487,7 @@ export class StreetLife {
     this.steering += (turn - this.steering) * Math.min(1, dt * 8)
     this.physics.stream(this.position.x, this.position.z)
     this.traffic.tick(dt, this.position, car)
+    if (!this.driving) this.separate()
     this.previousTime += dt
     while (this.previousTime >= 1 / 60) {
       for (const item of this.traffic.cars) {

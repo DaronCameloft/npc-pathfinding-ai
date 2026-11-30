@@ -140,6 +140,19 @@ export function buildTerrain(index: CityIndex) {
     for (let s = -half + .45; s < half - .3; s += 1.1) strip('white', a, ux, uz, t0, t0 + 3.2, s, s + .55, PAINT_Y)
   }
   const hashed = (n: number) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s) }
+  // Spatial buckets of carriageways: footway crossings over the asphalt must not draw a sidewalk strip.
+  const lanesGrid = new Map<string, [Point, Point, number][]>()
+  for (const r of index.roads) if (r.drive) for (let i = 1; i < r.points.length; i++) {
+    const a = r.points[i - 1], b = r.points[i]
+    for (let t = 0; t <= 1; t += .25) { const k = Math.floor((a[0] + (b[0] - a[0]) * t) / 32) + ',' + Math.floor((a[1] + (b[1] - a[1]) * t) / 32); let l = lanesGrid.get(k); if (!l) lanesGrid.set(k, l = []); if (!l.some(e => e[0] === a && e[1] === b)) l.push([a, b, r.width / 2]) }
+  }
+  function onCarriageway([x, z]: Point) {
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [a, b, half] of lanesGrid.get((Math.floor(x / 32) + i) + ',' + (Math.floor(z / 32) + j)) ?? []) {
+      const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)))
+      if (Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < half + .4) return true
+    }
+    return false
+  }
 
   for (const road of index.roads) {
     const half = road.width / 2
@@ -151,7 +164,15 @@ export function buildTerrain(index: CityIndex) {
       const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz)
       if (len < .08) continue
       const ux = dx / len, uz = dz / len
-      if (!road.drive) { strip('walk', a, ux, uz, -.2, len + .2, -half, half, WALK_Y + .01); travelled += len; continue }
+      if (!road.drive) {
+        // Split long footway segments so only the part over the asphalt is dropped.
+        const n = Math.max(1, Math.ceil(len / 3))
+        for (let k = 0; k < n; k++) {
+          const t0 = len * k / n, t1 = len * (k + 1) / n, m: Point = [a[0] + ux * (t0 + t1) / 2, a[1] + uz * (t0 + t1) / 2]
+          if (!onCarriageway(m)) strip('walk', a, ux, uz, t0 - (k ? 0 : .2), t1 + (k === n - 1 ? .2 : 0), -half, half, WALK_Y + .01)
+        }
+        travelled += len; continue
+      }
       strip('road', a, ux, uz, -.15, len + .15, -half, half, ROAD_Y)
       if (i > 1 && !junction(a)) disc('road', a, half, ROAD_Y)
       const ta = junction(a) ? radius(a) : 0, tb = junction(b) ? radius(b) : 0
