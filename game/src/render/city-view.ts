@@ -5,6 +5,7 @@ import { loadCityIndex } from '../world/city-index'
 import { buildTerrain } from '../world/streets'
 import { buildLandmarks } from '../world/landmarks'
 import { buildVegetation } from '../world/vegetation'
+import { buildParked } from '../world/parked'
 import { streamBuildings } from './chunks'
 import { dressAsphalt } from './asphalt'
 import type { cityPostFX } from './postfx'
@@ -50,7 +51,8 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   const terrain=buildTerrain(index),landmarks=buildLandmarks(index,terrain.edge),buildings=streamBuildings(index)
   terrain.lights(landmarks.lamps)
   const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY)
-  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group)
+  const parked=buildParked(terrain.parking,terrain.groundY)
+  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group)
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)
@@ -150,7 +152,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     if(effects)effects.render()
     else renderer.render(scene,camera)
   }
-  return {scene,camera,index,edge:terrain.edge,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
+  return {scene,camera,index,edge:terrain.edge,obstacles:parked.obstacles,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
     setTimeScale:(s:number)=>{timeScale=s},sun:direction,dispose:()=>{
     disposed=true;observer.disconnect();buildings.dispose();env?.dispose();asphalt.dispose();effects?.dispose();renderer.dispose()
   }}

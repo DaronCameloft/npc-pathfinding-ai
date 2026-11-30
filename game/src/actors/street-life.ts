@@ -4,13 +4,15 @@ import { StreetAudio } from '../core/audio'
 import { createPhysics, StreetPhysics } from '../physics/street-world'
 import { makePerson } from './models'
 import { AgentKind, StreetCast } from './street-cast'
-import { Point, StreetCar, Traffic } from './traffic'
+import { Point, Road, StreetCar, Traffic } from './traffic'
 import type { Collider } from '@dimforge/rapier3d-compat'
 
 export interface StreetOptions {
   spawn: Point
   canWalk: (x: number, z: number) => boolean
-  roads?: Point[][]
+  roads?: Road[]
+  signals?: Point[]
+  obstacles?: { x: number; z: number; yaw: number; hw: number; hl: number; hh: number }[]
   onCrime?: (severity: number) => void
   onBlock?: (x: number, z: number) => void
   onMessage?: (text: string) => void
@@ -106,6 +108,7 @@ export class StreetLife {
     this.gun.add(barrel, grip, this.flash)
     this.gun.visible = false
     this.avatar.root.add(this.gun)
+    this.physics.addStatics(options.obstacles ?? [])
     this.physics.stream(this.position.x, this.position.z)
     this.setRoads(options.roads ?? [])
     this.bindControls()
@@ -116,7 +119,7 @@ export class StreetLife {
     return { health: Math.ceil(this.health), armor: Math.ceil(this.armor), speed: Math.round(this.runSpeed * 3.6),
       vehicle: this.driving?.model.spec.name ?? '', radio: this.sound.radio, weapon: weapons[this.weapon], interaction }
   }
-  setRoads(roads: Point[][]) { this.traffic.seed(roads, this.options.spawn) }
+  setRoads(roads: Road[]) { this.traffic.seed(roads, this.options.spawn, this.options.signals) }
   setNight(night: boolean) { this.night = night }
   setBarrier(x:number,z:number,enabled:boolean) {
     const key=x+','+z,existing=this.barriers.get(key)

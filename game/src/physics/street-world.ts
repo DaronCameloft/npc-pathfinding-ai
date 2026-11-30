@@ -17,12 +17,21 @@ export class StreetPhysics {
   readonly world
   private readonly floor
   private readonly tiles = new Map<string, RigidBody>()
+  private readonly statics = new Map<string, { x: number; z: number; yaw: number; hw: number; hl: number; hh: number }[]>()
   private center = ''
 
   constructor(readonly R: Library, private canWalk: (x: number, z: number) => boolean) {
     this.world = new R.World({ x: 0, y: -9.81, z: 0 })
     this.world.timestep = 1 / 60
     this.floor = this.world.createCollider(R.ColliderDesc.cuboid(5000, 0.2, 5000).setTranslation(0, -0.2, 0).setFriction(0.95))
+  }
+
+  /** Static boxes (parked cars) created with the streamed tiles they fall in. */
+  addStatics(boxes: { x: number; z: number; yaw: number; hw: number; hl: number; hh: number }[]) {
+    for (const b of boxes) {
+      const k = Math.floor(b.x / 24) + ',' + Math.floor(b.z / 24)
+      let l = this.statics.get(k); if (!l) this.statics.set(k, l = []); l.push(b)
+    }
   }
 
   // A small moving patch mirrors the server map's terrain for contact, camera and hit queries.
@@ -50,6 +59,10 @@ export class StreetPhysics {
             start = -1
           }
         }
+      }
+      for (const b of this.statics.get(key) ?? []) {
+        this.world.createCollider(this.R.ColliderDesc.cuboid(b.hw, b.hh, b.hl).setTranslation(b.x, b.hh, b.z)
+          .setRotation({ x: 0, y: Math.sin(b.yaw / 2), z: 0, w: Math.cos(b.yaw / 2) }).setFriction(.6), body)
       }
       this.tiles.set(key, body)
     }

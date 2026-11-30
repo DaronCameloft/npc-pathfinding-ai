@@ -6,13 +6,13 @@ import { Residents } from '../nav/residents'
 import { Overlay } from '../nav/lab-overlay'
 import { POI, type Point } from '../world/geography'
 import type { CityIndex } from '../world/city-index'
-type View={scene:Scene;camera:PerspectiveCamera;index:CityIndex;getHour:()=>number}
+type View={scene:Scene;camera:PerspectiveCamera;index:CityIndex;getHour:()=>number;obstacles?:{x:number;z:number;yaw:number;hw:number;hl:number;hh:number}[]}
 const get=(id:string)=>document.getElementById(id)!
 export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s:string)=>void){
   const [foot,road]=await Promise.all([Grid.load(FOOT),Grid.load(ROAD)])
   const overlay=new Overlay(view.scene)
   const life=await createStreetLife(view.scene,view.camera,canvas,{
-    spawn:foot.snap(POI.kennedy),canWalk:foot.walk,roads:view.index.roads.filter(r=>r.drive).map(r=>r.points),
+    spawn:foot.snap(POI.kennedy),canWalk:foot.walk,roads:view.index.roads.filter(r=>r.drive),signals:view.index.signals,obstacles:view.obstacles,
     onCrime:n=>residents.crime(n),onMessage:notice,onBlock:(x,z)=>{if(road.walk(x,z))residents.barrier(road.closest(x,z),false)},
     onDriverFlee:(id,x,z)=>residents.flee(id,x,z)
   })

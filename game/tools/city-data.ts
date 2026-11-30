@@ -173,7 +173,8 @@ export async function readCity():Promise<City> {
     }
     if(line.length>=2 && t.highway && t.area!=='yes' && !['proposed','construction','corridor','elevator','platform'].includes(t.highway) && t.tunnel!=='yes' && line.some(p=>inside(p,80))) {
       const drive = vehicle.has(t.highway) && t.motor_vehicle!=='no' && t.access!=='private'
-      const lanes = parseFloat(t.lanes) || (/^motorway|^trunk|^primary|^secondary/.test(t.highway)? 3 : t.oneway==='yes' || t.highway==='service'?1:2)
+      // Untagged one-way streets in Miraflores are ~7 m: one traffic lane plus kerbside parking.
+      const lanes = parseFloat(t.lanes) || (/^motorway|^trunk|^primary|^secondary/.test(t.highway)? 3 : t.highway==='service'?1:2)
       const width=Math.max(1.6,Math.min(28,parseFloat(t.width)|| (drive?lanes*3.1+0.6 : t.highway==='pedestrian'?5:2.4)))
       city.roads.push({ points:line,kind:t.highway,drive,width:Math.round(width*10)/10,sidewalk:drive?(width>8?3.2:2.2):0,
         oneWay:t.oneway==='yes' || t.junction==='roundabout', lanes:Math.max(1,Math.round(lanes)), name:t.name, id:el.id })

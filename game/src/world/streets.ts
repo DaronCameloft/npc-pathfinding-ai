@@ -88,6 +88,23 @@ export function buildTerrain(index: CityIndex) {
   const head = lampHeadMaterial(), poolMat = lampPoolMaterial()
   const pole = new CylinderGeometry(.6, 1, 1, 8), bar = new BoxGeometry(), poolGeo = new PlaneGeometry(1, 1)
   const lamps: Point[] = [], verges: Point[] = []
+  /** Kerbside parking bays [x, z, yaw] and the cable spans between same-side poles. */
+  const parking: [number, number, number][] = []
+  const wire = new MeshStandardMaterial({ color: '#ffffff', roughness: .7 })
+  let lastPole: Record<number, number[] | undefined> = {}
+  function cable(a: number[], b: number[]) {
+    for (const [dy, side] of [[0, -.12], [-.35, .12]]) {
+      const n = 4, pts: number[][] = []
+      for (let i = 0; i <= n; i++) {
+        const t = i / n, sag = Math.sin(Math.PI * t) * .9
+        pts.push([a[0] + (b[0] - a[0]) * t + side, a[1] + (b[1] - a[1]) * t + dy - sag, a[2] + (b[2] - a[2]) * t])
+      }
+      for (let i = 1; i <= n; i++) {
+        const p = pts[i - 1], q = pts[i], dx = q[0] - p[0], dyy = q[1] - p[1], dz = q[2] - p[2], len = Math.hypot(dx, dyy, dz)
+        furniture.put(bar, wire, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2, .035, .035, len, '#1d1f20', Math.atan2(dx, dz), 0, -Math.atan2(dyy, Math.hypot(dx, dz)))
+      }
+    }
+  }
   /** Glow pool for lamps placed elsewhere (park lanterns). */
   function pool(x: number, z: number, size = 11) { lamps.push([x, z]); pools.put(poolGeo, poolMat, x, groundY(x, z) + .12, z, size, size, 1, '#ffffff', 0, 0, -Math.PI / 2) }
   function lamp(x: number, z: number, yaw: number, tall: boolean) {
@@ -99,6 +116,7 @@ export function buildTerrain(index: CityIndex) {
     const hx = x + Math.sin(yaw) * arm, hz = z + Math.cos(yaw) * arm
     furniture.put(bar, head, hx, y + h - .18, hz, .34, .12, .72, '#ffffff', yaw)
     pools.put(poolGeo, poolMat, hx, y + .12, hz, 15, 15, 1, '#ffffff', 0, 0, -Math.PI / 2)
+    return [x, y + h - 1.3, z]
   }
 
   function strip(name: Layer, a: Point, ux: number, uz: number, t0: number, t1: number, s0: number, s1: number, y: number) {
@@ -126,6 +144,7 @@ export function buildTerrain(index: CityIndex) {
   for (const road of index.roads) {
     const half = road.width / 2
     let travelled = 0, nextLamp = 12 + hashed(road.id ?? 1) * 10, side = 1
+    lastPole = {}
     const verge = road.drive && /^(residential|tertiary|secondary|unclassified|living_street)/.test(road.kind) && hashed((road.id ?? 0) + 3) < .72 && road.sidewalk >= 2.2 ? 1.1 : 0
     for (let i = 1; i < road.points.length; i++) {
       const a = road.points[i - 1], b = road.points[i]
@@ -159,6 +178,14 @@ export function buildTerrain(index: CityIndex) {
           for (let j = 1; j < road.lanes / 2; j++) { dashes(j * laneW); dashes(-j * laneW) }
         } else for (let j = 1; j < road.lanes; j++) dashes(-half + j * laneW)
       }
+      // Kerbside parking: free side of one-way streets, outer lanes of wide two-way avenues.
+      if (/^(residential|tertiary|secondary|unclassified|primary)/.test(road.kind) && (road.oneWay ? road.width >= 6 : road.width >= 9.5)) {
+        for (const s of road.oneWay ? [1] : [-1, 1]) for (let t = w0 + 6; t < w1 - 6; t += 5.8) {
+          if (hashed(t * 3.1 + travelled * 1.7 + s * 11 + (road.id ?? 0)) < .4) continue
+          const off = s * (half - 1.05)
+          parking.push([a[0] + ux * t + uz * off, a[1] + uz * t - ux * off, Math.atan2(ux, uz) + (s < 0 || road.oneWay ? 0 : Math.PI)])
+        }
+      }
       // Crosswalks and stop lines where the segment meets a junction.
       if (road.width >= 5.5 && road.kind !== 'service') {
         if (tb && len > tb + 5) {
@@ -178,7 +205,11 @@ export function buildTerrain(index: CityIndex) {
             const both = road.width >= 9
             for (const s of both ? [-1, 1] : [side]) {
               const off = s * (half + .55)
-              lamp(a[0] + ux * t + uz * off, a[1] + uz * t - ux * off, Math.atan2(-uz * s, ux * s), road.width >= 9)
+              const top = lamp(a[0] + ux * t + uz * off, a[1] + uz * t - ux * off, Math.atan2(-uz * s, ux * s), road.width >= 9)
+              // Overhead cables between poles on residential streets, a Lima signature.
+              const prev = lastPole[s]
+              if (road.width < 9 && prev && Math.hypot(prev[0] - top[0], prev[2] - top[2]) < 75) cable(prev, top)
+              lastPole[s] = top
             }
             side = -side
           }
@@ -240,7 +271,7 @@ export function buildTerrain(index: CityIndex) {
   furniture.finish(group)
 
   return {
-    group, asphalt, edge, coast, groundY, lamps, verges,
+    group, asphalt, edge, coast, groundY, lamps, verges, parking,
     /** Adds glow pools for other light points (park lanterns) and builds the glow layer once. */
     lights(extra: Point[]) {
       for (const [x, z] of extra) pool(x, z)

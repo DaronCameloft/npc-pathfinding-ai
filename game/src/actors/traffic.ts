@@ -3,7 +3,12 @@ import { makeCar, makeDriver, vehicleSpecs } from './models'
 import type { CarModel, StreetPhysics, VehicleBody } from '../physics/street-world'
 
 export type Point = [number, number]
-type Lane = { path: Point[]; segment: number; distance: number; direction: number; stop: number; speed: number }
+/** Minimal street description the traffic needs (see world/city-index.ts). */
+export interface Road { points: Point[]; width: number; kind: string; oneWay: boolean; lanes: number }
+
+/** One directed lane segment of the road graph. */
+interface Edge { a: Point; b: Point; to: string; len: number; ux: number; uz: number; offset: number; speed: number; out: Edge[]; half: number; oneWay: boolean }
+interface Lane { edge: Edge; s: number; speed: number; factor: number; yaw: number }
 export type StreetCar = { model: CarModel; physics: VehicleBody; lane?: Lane; driver?: Object3D; occupied: boolean; rolled: boolean; previousSpeed: number }
 
 const prototypes = new Map<string, CarModel>()
@@ -16,9 +21,23 @@ export function carInstance(type: number, police = false): CarModel {
   return { ...model, root, roof: root.children.at(-1) as Group, wheels: root.children.slice(0, -1) as Group[] }
 }
 
+const key = (p: Point) => p[0].toFixed(1) + ',' + p[1].toFixed(1)
+const SPEED: Record<string, number> = { trunk: 14, primary: 13, secondary: 11.5, tertiary: 10, residential: 8.3, unclassified: 8, living_street: 5, service: 5 }
+const speedOf = (kind: string) => SPEED[kind.replace('_link', '')] ?? 8
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+
+/**
+ * Lane-following traffic on the OSM road graph. Cars keep right (Peru), respect one-way streets,
+ * turn at junctions, keep a gap to the car ahead and stop at red lights. The pool is recycled
+ * around the player so the street life stays dense where it is seen.
+ */
 export class Traffic {
   cars: StreetCar[] = []
+  private edges: Edge[] = []
+  private signals = new Map<string, number>()
   private initialized = false
+  private clock = 0
+  private moving = 30
   constructor(private scene: Scene, private physics: StreetPhysics, private canWalk: (x: number, z: number) => boolean) {}
 
   add(type: number, x: number, z: number, yaw: number, lane?: Lane) {
@@ -38,37 +57,73 @@ export class Traffic {
     return car
   }
 
-  seed(roads: Point[][], spawn: Point) {
-    if (this.initialized || !roads.length) return
-    const [sx, sz] = spawn
-    // Rank existing road segments against the park spawn. No graph search takes place here.
-    const segments: { path: Point[]; index: number; x: number; z: number; yaw: number; d: number; t: number; len: number }[] = []
-    for (const path of roads) {
-      let nearest: typeof segments[number] | undefined
-      for (let i = 1; i < path.length; i++) {
-        const [ax, az] = path[i - 1], [bx, bz] = path[i]
-        const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz)
-        if (len < 5) continue
-        const t = Math.max(0.16, Math.min(0.84, ((sx - ax) * dx + (sz - az) * dz) / (len * len)))
-        const x = ax + dx * t, z = az + dz * t, d = Math.hypot(x - sx, z - sz)
-        if ((!nearest || d < nearest.d) && this.canWalk(x, z)) nearest = { path, index: i - 1, x, z, yaw: Math.atan2(dx, dz), d, t, len }
+  private build(roads: Road[], signals: Point[]) {
+    const outgoing = new Map<string, Edge[]>()
+    const push = (e: Edge, from: string) => { let l = outgoing.get(from); if (!l) outgoing.set(from, l = []); l.push(e) }
+    for (const r of roads) {
+      const laneW = r.width / Math.max(1, r.lanes)
+      const offset = r.oneWay ? Math.max(0, r.width / 2 - laneW / 2) : Math.min(laneW / 2, r.width / 4)
+      for (let i = 1; i < r.points.length; i++) {
+        for (const [a, b] of r.oneWay ? [[r.points[i - 1], r.points[i]]] : [[r.points[i - 1], r.points[i]], [r.points[i], r.points[i - 1]]]) {
+          const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz)
+          if (len < .5) continue
+          const e: Edge = { a, b, to: key(b), len, ux: dx / len, uz: dz / len, offset, speed: speedOf(r.kind), out: [], half: r.width / 2, oneWay: r.oneWay }
+          this.edges.push(e); push(e, key(a))
+        }
       }
-      if (nearest) segments.push(nearest)
     }
-    segments.sort((a, b) => a.d - b.d)
-    const near = segments.filter(s => s.d <= 225)
-    const farther = segments.filter(s => s.d > 225)
-    const distributed = farther.filter((_, i) => i % Math.max(1, Math.floor(farther.length / 50)) === 0)
-    for (const s of [...near.slice(0, 37), ...distributed, ...near.slice(37)]) {
-      const n = this.cars.length
-      if (n >= 60) break
-      if (this.cars.some(c => Math.hypot(s.x - c.model.root.position.x, s.z - c.model.root.position.z) < 12)) continue
-      const moving = n >= 6 && n % 4 !== 0
-      const offset = moving ? 1.55 : 2.25
-      const x = s.x - Math.cos(s.yaw) * offset, z = s.z + Math.sin(s.yaw) * offset
+    for (const e of this.edges) e.out = outgoing.get(e.to) ?? []
+    // A junction node within 18 m of an OSM traffic signal is signal-controlled.
+    for (const e of this.edges) {
+      if (e.out.length < 2 || this.signals.has(e.to)) continue
+      for (const [sx, sz] of signals) if (Math.hypot(sx - e.b[0], sz - e.b[1]) < 18) { this.signals.set(e.to, (sx * 7 + sz * 3) % 23); break }
+    }
+  }
+
+  private place(car: StreetCar, edge: Edge, s: number) {
+    const lane = car.lane!
+    lane.edge = edge; lane.s = s; lane.speed = edge.speed * .6
+    lane.yaw = Math.atan2(edge.ux, edge.uz)
+    const [x, z] = this.pose(edge, s)
+    car.model.root.position.set(x, 0, z); car.model.root.rotation.y = lane.yaw
+    this.physics.poseCar(car.physics, x, z, lane.yaw)
+  }
+  private pose(e: Edge, s: number): Point {
+    return [e.a[0] + e.ux * s - e.uz * e.offset, e.a[1] + e.uz * s + e.ux * e.offset]
+  }
+  /** Random lane edge whose midpoint lies between `near` and `far` metres from `p`. */
+  private pick(p: Vector3, near: number, far: number) {
+    for (let i = 0; i < 60; i++) {
+      const e = this.edges[Math.floor(Math.random() * this.edges.length)]
+      if (e.len < 12) continue
+      const d = Math.hypot((e.a[0] + e.b[0]) / 2 - p.x, (e.a[1] + e.b[1]) / 2 - p.z)
+      if (d < near || d > far) continue
+      const s = e.len * (.2 + Math.random() * .6), [x, z] = this.pose(e, s)
+      if (this.cars.some(c => Math.hypot(c.model.root.position.x - x, c.model.root.position.z - z) < 14)) continue
+      return { e, s }
+    }
+    return undefined
+  }
+
+  seed(roads: Road[], spawn: Point, signals: Point[] = []) {
+    if (this.initialized || !roads.length) return
+    this.build(roads, signals)
+    const origin = new Vector3(spawn[0], 0, spawn[1])
+    for (let n = 0; n < this.moving; n++) {
+      const at = this.pick(origin, 25, 240); if (!at) continue
+      const type = n % vehicleSpecs.length, car = this.add(type, 0, 0, 0, { edge: at.e, s: at.s, speed: 0, factor: .85 + Math.random() * .3, yaw: 0 })
+      this.place(car, at.e, at.s)
+    }
+    // A few cars parked at the kerb near the start, ready to be borrowed.
+    for (let n = 0, tries = 0; n < 6 && tries < 40; tries++) {
+      const at = this.pick(origin, 12, 110); if (!at) continue
+      const e = at.e
+      // The parking lane: free side of one-way streets, outer lane of wide avenues.
+      if (!(e.oneWay ? e.half * 2 >= 6 : e.half * 2 >= 9.5)) continue
+      const side = e.oneWay ? -(e.half - 1.05) : e.half - 1.05
+      const x = e.a[0] + e.ux * at.s - e.uz * side, z = e.a[1] + e.uz * at.s + e.ux * side
       if (!this.canWalk(x, z)) continue
-      const lane = moving ? { path: s.path, segment: s.index, distance: s.len * s.t, direction: 1, speed: 4.3 + n % 5, stop: n % 3 } : undefined
-      this.add(n % vehicleSpecs.length, x, z, s.yaw, lane)
+      this.add([2, 0, 3, 4, 2, 0][n], x, z, Math.atan2(e.ux, e.uz)); n++
     }
     this.initialized = this.cars.length > 0
   }
@@ -84,39 +139,61 @@ export class Traffic {
     return nearest
   }
 
+  private red(e: Edge) {
+    const phase = this.signals.get(e.to)
+    if (phase === undefined) return false
+    const ns = Math.abs(e.uz) > Math.abs(e.ux)
+    return (Math.floor((this.clock + phase) / 16) % 2 === 0) === ns
+  }
+
   tick(dt: number, player: Vector3, driving?: StreetCar) {
-    for (const car of this.cars) {
-      const lane = car.lane
-      if (!lane || car === driving) continue
-      const pos = car.model.root.position
-      if (lane.stop > 0) { lane.stop -= dt; continue }
-      if (pos.distanceToSquared(player) < 6.2 ** 2) continue
-      const path = lane.path
-      const a = path[lane.segment], b = path[lane.segment + 1]
-      const dx = b[0] - a[0], dz = b[1] - a[1], length = Math.hypot(dx, dz)
-      lane.distance += dt * lane.speed * lane.direction
-      if (lane.distance >= length || lane.distance < 0 || length < 0.01) {
-        const next = lane.segment + lane.direction
-        if (next < 0 || next >= path.length - 1) {
-          lane.direction *= -1
-          lane.stop = 1.4
-          lane.distance = lane.direction === 1 ? 0 : length
-        } else {
-          lane.segment = next
-          const c = path[next], d = path[next + 1]
-          lane.distance = lane.direction === 1 ? 0 : Math.hypot(d[0] - c[0], d[1] - c[1])
-          if (next % 5 === 0) lane.stop = 0.7
-        }
-        continue
+    this.clock += dt
+    const active = this.cars.filter(c => c.lane && c !== driving)
+    for (const car of active) {
+      const lane = car.lane!, e = lane.edge, pos = car.model.root.position
+      // Recycle cars that fell far behind the player.
+      if (pos.distanceToSquared(player) > 320 ** 2) {
+        const at = this.pick(player, 140, 260)
+        if (at) { this.place(car, at.e, at.s); continue }
       }
-      const yaw = Math.atan2(dx * lane.direction, dz * lane.direction)
-      const x = a[0] + dx * lane.distance / length - Math.cos(yaw) * 1.55
-      const z = a[1] + dz * lane.distance / length + Math.sin(yaw) * 1.55
-      if (!this.canWalk(x, z)) { lane.direction *= -1; lane.stop = 1.4; continue }
-      this.physics.poseCar(car.physics, x, z, yaw)
-      pos.set(x, 0, z)
-      car.model.root.rotation.y = yaw
+      let desired = e.speed * lane.factor
+      const remaining = e.len - lane.s
+      if (e.out.length > 1 && remaining < 14) desired = Math.min(desired, 5.5 + remaining * .25)
+      if (this.red(e) && remaining > 2.5 && remaining < 16) desired = Math.min(desired, Math.max(0, (remaining - 6) * .8))
+      // Car following: look along this edge and the start of the next ones.
+      for (const other of active) {
+        if (other === car) continue
+        const ol = other.lane!
+        let gap = Infinity
+        if (ol.edge === e && ol.s > lane.s) gap = ol.s - lane.s
+        else if (e.out.includes(ol.edge)) gap = remaining + ol.s
+        if (gap < 22) desired = Math.min(desired, Math.max(0, (gap - 7) * .9))
+      }
+      ahead.set(Math.sin(lane.yaw), 0, Math.cos(lane.yaw))
+      const toPlayer = player.clone().sub(pos), along = toPlayer.dot(ahead)
+      if ((along > 0 && along < 9 && Math.abs(toPlayer.cross(ahead).y) < 2.2) || (driving && driving.model.root.position.distanceToSquared(pos) < 49)) desired = 0
+      lane.speed += Math.max(-7 * dt, Math.min(2.6 * dt, desired - lane.speed))
+      lane.s += lane.speed * dt
+      if (lane.s >= e.len) {
+        const options = e.out.filter(n => Math.hypot(n.b[0] - e.a[0], n.b[1] - e.a[1]) > 1)
+        const pool = options.length ? options : e.out
+        if (!pool.length) { const at = this.pick(player, 140, 260); if (at) this.place(car, at.e, at.s); continue }
+        // Prefer going straight; turns are still common.
+        const heading = Math.atan2(e.ux, e.uz)
+        const weights = pool.map(n => Math.exp(-Math.abs(wrap(Math.atan2(n.ux, n.uz) - heading)) * 1.6))
+        let r = Math.random() * weights.reduce((a, b) => a + b, 0), next = pool[0]
+        for (let i = 0; i < pool.length; i++) { r -= weights[i]; if (r <= 0) { next = pool[i]; break } }
+        lane.s -= e.len; lane.edge = next
+      }
+      const ed = lane.edge, [x, z] = this.pose(ed, Math.min(lane.s, ed.len))
+      const k = 1 - Math.exp(-dt * 9)
+      const nx = pos.x + (x - pos.x) * k, nz = pos.z + (z - pos.z) * k
+      lane.yaw += wrap(Math.atan2(ed.ux, ed.uz) - lane.yaw) * (1 - Math.exp(-dt * 6))
+      this.physics.poseCar(car.physics, nx, nz, lane.yaw)
+      pos.set(nx, 0, nz)
+      car.model.root.rotation.y = lane.yaw
       for (const wheel of car.model.wheels) wheel.children[0].rotation.x += dt * lane.speed / car.model.wheelRadius
     }
   }
 }
+const ahead = new Vector3()
