@@ -2,6 +2,7 @@ import earcut from 'earcut'
 import { BoxGeometry, CylinderGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PlaneGeometry, BufferGeometry, DoubleSide } from 'three/webgpu'
 import { StreetShapes, Surface } from './geometry'
 import { registerBreakable } from '../physics/debris'
+import { larcomarCut } from './malecon'
 import { POI, type Point } from './geography'
 import type { CityIndex, Street } from './city-index'
 import {
@@ -9,8 +10,8 @@ import {
   seaMaterial, sidewalkMaterial, surfaceNight, surfaceWet, turfMaterial,
 } from '../render/surfaces'
 
-/** Miraflores sits ~72 m above the Costa Verde (AWS Terrain Tiles / SRTM); the face runs ~80 m. */
-export const CLIFF_DROP = 72, CLIFF_RUN = 80
+import { CLIFF_DROP, CLIFF_RUN } from './cliff'
+export { CLIFF_DROP, CLIFF_RUN }
 const ROAD_Y = .015, WALK_Y = .085, CURB_Y = .11, PAINT_Y = .03
 
 const key = (p: Point) => p[0].toFixed(1) + ',' + p[1].toFixed(1)
@@ -45,13 +46,25 @@ export function buildTerrain(index: CityIndex) {
     return answer
   }
   const edge = (x: number) => along(coastal, x, POI.malecon[1] + (x - POI.malecon[0]) * .67)
-  const coast = (x: number) => { const e = edge(x); return Math.max(e + CLIFF_RUN + 90, index.coast.length ? along(index.coast, x, e + 300) : e + 300) }
+  /** Shore line: the landward-most coastline crossing at x (jetty loops are modelled apart). */
+  function shoreAt(x: number) {
+    let z = Infinity
+    for (const line of index.coast) for (let i = 1; i < line.length; i++) {
+      const [ax, az] = line[i - 1], [bx, bz] = line[i]
+      if (x < Math.min(ax, bx) || x > Math.max(ax, bx) || ax === bx) continue
+      z = Math.min(z, az + (bz - az) * (x - ax) / (bx - ax))
+    }
+    return z
+  }
+  const coast = (x: number) => { const e = edge(x), s = shoreAt(x); return Math.max(e + CLIFF_RUN + 90, Number.isFinite(s) ? s : e + 300) }
   function profile(t: number) { return t < .86 ? .93 * Math.pow(t / .86, 1.12) : .93 + .07 * smooth((t - .86) / .14) }
+  const lm = index.malecon?.larcomar, larcomarX: [number, number] | undefined = lm && lm.length ? [Math.min(...lm.map(p => p[0])), Math.max(...lm.map(p => p[0]))] : undefined
   function groundY(x: number, z: number) {
     const d = z - edge(x)
     if (d <= 0) return 0
     if (d >= CLIFF_RUN) return -CLIFF_DROP
-    return -CLIFF_DROP * profile(d / CLIFF_RUN)
+    const natural = -CLIFF_DROP * profile(d / CLIFF_RUN), cut = larcomarCut(larcomarX, x, d)
+    return cut === undefined ? natural : Math.min(natural, cut)
   }
   const P = (x: number, z: number, lift: number) => [x, groundY(x, z) + lift, z]
 
@@ -277,7 +290,8 @@ export function buildTerrain(index: CityIndex) {
       const e = edge(xx), c = coast(xx), out: number[][] = []
       for (let r = 0; r <= rows; r++) {
         const t = r / rows, jitter = r === 0 || r === rows ? 0 : (noise1(xx * .09 + r * 7.3) - .5) * 7 * Math.sin(t * Math.PI)
-        out.push([xx, -CLIFF_DROP * profile(t) + (noise1(xx * .05 + r) - .5) * 2.4 * Math.sin(t * Math.PI), e + t * CLIFF_RUN + jitter])
+        const y = -CLIFF_DROP * profile(t) + (noise1(xx * .05 + r) - .5) * 2.4 * Math.sin(t * Math.PI), cut = larcomarCut(larcomarX, xx, t * CLIFF_RUN + jitter)
+        out.push([xx, cut === undefined ? y : Math.min(y, cut), e + t * CLIFF_RUN + jitter])
       }
       return { out, e, c }
     }

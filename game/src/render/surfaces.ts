@@ -59,9 +59,10 @@ export function paintMaterial(yellow: boolean) {
 export function cliffMaterial() {
   const strata = sin(p.y.mul(1.7).add(nv(.05, 0, 21).mul(6))).mul(.5).add(.5)
   const gravel = nv(2.2, 2, 23)
-  const rock = mix(vec3(.2, .17, .13), vec3(.33, .28, .22), strata.mul(.6).add(gravel.mul(.4)))
+  const rock = mix(vec3(.36, .3, .23), vec3(.5, .43, .33), strata.mul(.5).add(gravel.mul(.5))).mul(nv(.6, 3, 28).mul(.25).add(.85))
   // Most of the Costa Verde cliff is covered by creepers and planted shrubs; rock shows in bands.
-  const cover = smoothstep(.36, .5, nv(.025, 0, 25).mul(.7).add(nv(.12, 1, 26).mul(.3)))
+  // Photos of the Larcomar stretch: mostly bare tan conglomerate; vegetation in patches and on the top.
+  const cover = smoothstep(.46, .66, nv(.06, 0, 25).mul(.6).add(nv(.22, 1, 26).mul(.4))).mul(.8).max(smoothstep(-8, -2, p.y).mul(.85))
   const leaves = nv(1.6, 2, 27)
   const ivy = mix(vec3(.025, .055, .02), vec3(.07, .11, .04), leaves)
   const c = mix(rock, ivy, cover.mul(.92))

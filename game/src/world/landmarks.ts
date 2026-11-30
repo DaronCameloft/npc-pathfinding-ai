@@ -86,13 +86,6 @@ export function buildLandmarks(index:CityIndex, edge:(x:number)=>number) {
   }
   shapes.put(fullRing,metal,ax,2.8,az,2.36,2.7,2.15,'#ab7757',.45,.48)
   shapes.put(fullRing,metal,ax+1.1,2.9,az+.3,1.63,2.8,1.65,'#78918d',1.4,-.48)
-  const mx=POI.centro[0]
-  for(let i=0;i<5;i++) {
-    const mz=edge(mx)+5+i*7,y=-4-i*6
-    B(mx,y,mz,75-i*3,7,13,cream,.1)
-    shapes.put(box,glass,mx,y+1,mz+6.5,70-i*3,3.42,.23,'#6e9596',.1)
-    B(mx,y+3.7,mz+.7,77-i*3,.61,15,trim,.1)
-  }
   const [ox,oz]=POI.ovalo
   C(ox,.16,oz,7.4,.32,stone);C(ox,.34,oz,6.9,.25,'#76915a')
   C(ox,1.6,oz,.74,2.8,cream);S(ox,3.3,oz,1.07,1.07,1.07,bronze)

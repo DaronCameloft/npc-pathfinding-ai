@@ -30,6 +30,7 @@ export interface CityIndex {
   bins?: Point[]
   footprints?: Point[][]
   signs?: [number, number, number, number, number, string, string][]
+  malecon?: { larcomar: Point[]; larcomarShops: [string, string][]; rosa: Point[]; pier: Point[]; jetties: Point[][] }
 }
 export async function loadCityIndex(): Promise<CityIndex> {
   const response = await fetch('/city/index.json')

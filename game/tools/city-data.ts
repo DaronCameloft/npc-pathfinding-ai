@@ -18,6 +18,8 @@ export interface City {
   parkTrees: Point[]; benches: [number, number, number][]; bins: Point[]
   /** Storefront signs of named OSM businesses: [x, z, yaw (outward), width, height, name, category]. */
   signs: [number, number, number, number, number, string, string][]
+  /** Malecón landmarks from OSM: Larcomar outline (+ its businesses), La Rosa Náutica, its pier and the rock jetty. */
+  malecon: { larcomar: Point[]; larcomarShops: [string, string][]; rosa: Point[]; pier: Point[]; jetties: Point[][] }
   beaches: Point[][]; pitches: Point[][]
 }
 
@@ -144,7 +146,7 @@ function kindOf(tags:Record<string,string>, floors:number) {
 export async function readCity():Promise<City> {
   const snapshot = JSON.parse(await readFile(new URL('../data/miraflores.osm.json',import.meta.url),'utf8')) as { elements: Element[] }
   const ghsl = JSON.parse(await readFile(new URL('../data/ghsl-heights.json',import.meta.url),'utf8').catch(()=>'{}')) as Record<string,number>
-  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[], parkTrees:[], benches:[], bins:[], signs:[] }
+  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[], parkTrees:[], benches:[], bins:[], signs:[], malecon: { larcomar: [], larcomarShops: [], rosa: [], pier: [], jetties: [] } }
   const included = new Set<number>()
   for(const el of snapshot.elements) if(el.type==='relation' && el.tags?.building) {
     for(const m of el.members||[]) if(m.role==='outer') included.add(m.ref)
@@ -170,6 +172,9 @@ export async function readCity():Promise<City> {
       continue
     }
     const line = coordinates(el.geometry)
+    if (t.name === 'Larcomar' && t.shop === 'mall') city.malecon.larcomar = line.slice(0, -1)
+    if (t.name === 'Rosa Náutica') city.malecon.rosa = line.slice(0, -1)
+    if (t.man_made === 'pier' && t.area === 'yes') city.malecon.pier = line.slice(0, -1)
     if(t.natural==='cliff' || t.natural==='coastline'){
       if(line.length>=2) (t.natural==='cliff'?city.cliffs:city.coast).push(line)
     }
@@ -242,7 +247,22 @@ export async function readCity():Promise<City> {
     city.buildings.push({ ring, holes, height:Math.round(height*10)/10, base: roofOnly ? Math.max(2.6, height-.7) : 0,
       floors, style:Math.floor(hash(el.id,5)*8), id:el.id, kind, shop, name:t.name, estimated })
   }
-  // --- Real storefront signs: each named business goes on the nearest facade edge ------------
+  // --- Malecón: the coastline loops around La Rosa Náutica's jetty; split that loop off ------
+  for (const line of city.coast) {
+    // For each point, the shore is the smallest z of the coastline at that x; points much further
+    // out belong to the jetty excursion.
+    const shoreAt = (x: number) => { let z = Infinity; for (let i = 1; i < line.length; i++) { const [ax, az] = line[i - 1], [bx, bz] = line[i]; if (x < Math.min(ax, bx) || x > Math.max(ax, bx) || ax === bx) continue; z = Math.min(z, az + (bz - az) * (x - ax) / (bx - ax)) } return z }
+    // Each maximal run of points out at sea (plus the shore points on both sides) is one jetty.
+    let run: Point[] = []
+    for (let i = 0; i < line.length; i++) {
+      const out = line[i][1] > shoreAt(line[i][0]) + 12
+      if (out) { if (!run.length && i > 0) run.push(line[i - 1]); run.push(line[i]) }
+      else if (run.length) { run.push(line[i]); if (run.length >= 4 && run.some(p => p[1] > shoreAt(p[0]) + 30)) city.malecon.jetties.push(run); run = [] }
+    }
+  }
+  // Businesses inside Larcomar go on its own facades, not on nearby buildings.
+  const lm = city.malecon.larcomar
+  if (lm.length) for (const n of named) if (pointInRing(n.p, lm)) city.malecon.larcomarShops.push([n.name.slice(0, 30), n.cat])  // --- Real storefront signs: each named business goes on the nearest facade edge ------------
   const edges = new Segments(20), edgeInfo = new Map<string, { b: Building; a: Point; c: Point }>()
   for (const b of city.buildings) for (let i = 0; i < b.ring.length; i++) {
     const a = b.ring[i], c2 = b.ring[(i + 1) % b.ring.length]
@@ -258,6 +278,7 @@ export async function readCity():Promise<City> {
   }
   const used = new Map<string, number>()
   for (const { p, name, cat } of named) {
+    if (lm.length && pointInRing(p, lm)) continue
     let best = 18, pick: { b: Building; a: Point; c: Point } | undefined, foot: Point = p
     for (const info of edgeInfo.values()) {
       const { a, c: c2 } = info

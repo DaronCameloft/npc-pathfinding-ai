@@ -9,9 +9,10 @@ export class Survey {
     addEventListener('blur',()=>this.keys.clear())
     canvas.addEventListener('pointermove',e=>{if(this.active && e.buttons===1){this.yaw-=e.movementX*.004;this.pitch=Math.max(-1.35,Math.min(1.35,this.pitch-e.movementY*.004))}})
   }
-  aim(p:Point,offset: [number,number,number]=[-33,19,33]){
+  /** offset[1] is an absolute height; lookY is the height of the point looked at. */
+  aim(p:Point,offset: [number,number,number]=[-33,19,33],lookY=3){
     this.camera.position.set(p[0]+offset[0],offset[1],p[1]+offset[2])
-    this.camera.lookAt(p[0],3,p[1]);const v=this.camera.getWorldDirection(new Vector3())
+    this.camera.lookAt(p[0],lookY,p[1]);const v=this.camera.getWorldDirection(new Vector3())
     this.yaw=Math.atan2(-v.x,-v.z);this.pitch=Math.asin(v.y)
   }
   update(dt:number){
