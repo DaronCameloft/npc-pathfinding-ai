@@ -60,7 +60,7 @@ export function cliffMaterial() {
   const strata = sin(p.y.mul(1.7).add(nv(.05, 0, 21).mul(6))).mul(.5).add(.5)
   const gravel = nv(2.2, 2, 23)
   const rock = mix(vec3(.2, .17, .13), vec3(.33, .28, .22), strata.mul(.6).add(gravel.mul(.4)))
-  const green = smoothstep(.62, .72, nv(.03, 0, 25)).mul(smoothstep(.6, .3, abs(normalWorld.y.sub(.55))))
+  const green = smoothstep(.7, .8, nv(.03, 0, 25)).mul(smoothstep(.6, .3, abs(normalWorld.y.sub(.55))))
   const c = mix(rock, vec3(.2, .27, .12), green.mul(.85))
   return standard(c, float(.97))
 }

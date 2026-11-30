@@ -5,6 +5,8 @@ import { POI } from './world/geography'
 import type { enterDistrict } from './gameplay/district'
 import type { Activities } from './gameplay/activities'
 import { drawAtlas } from './ui/atlas'
+import { Minimap } from './ui/minimap'
+import { Vector3 } from 'three/webgpu'
 
 export const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
 export const labels:Record<keyof typeof POI,string>={kennedy:'Parque Kennedy',iglesia:'Iglesia Virgen Milagrosa',larco:'Av. José Larco',diagonal:'Av. Diagonal',pizzas:'Calle de las Pizzas',arequipa:'Av. Arequipa',republica:'Paseo de la República',malecon:'Malecón de la Reserva',centro:'Terrazas del acantilado',amor:'Parque del Amor',huaca:'Huaca Pucllana',ovalo:'Óvalo de Miraflores'}
@@ -43,7 +45,7 @@ async function boot(){
     district?.active(playing&&!dialog.open,free)
   }
   function activate(value:boolean){
-    playing=value;controls()
+    playing=value;controls();document.body.classList.toggle('playing',value)
     if(!value&&document.pointerLockElement)document.exitPointerLock()
     el('hud').hidden=!value;el('menu').hidden=value;el('open-menu').hidden=!value
     play.innerHTML='Volver al distrito <span aria-hidden="true">↗</span>'
@@ -59,7 +61,7 @@ async function boot(){
   document.querySelectorAll<HTMLElement>('[data-dialog]').forEach(b=>b.onclick=()=>{
     survey.active=false;district?.active(false,free)
     const page=b.dataset.dialog
-    if(page==='credits')panel('Créditos','<p>ArcadiaLabs · 1ACC0184 Complejidad Algorítmica, UPC 2026-20.</p><p>© OpenStreetMap contributors (ODbL). Asfalto de Rob Tuytel y cielo de Greg Zaal y Jarod Guest, Poly Haven (CC0).</p><p>Modelos, sonido y cartelería originales. Desarrollo asistido por OpenAI Codex.</p>')
+    if(page==='credits')panel('Créditos','<p><b>Lima Nocturna</b> · proyecto personal no comercial de ArcadiaLabs.</p><p>Cartografía © OpenStreetMap contributors (ODbL). Alturas de edificios: OSM y estimación con GHSL 2018 © Unión Europea (CC BY 4.0). Relieve del acantilado: AWS Terrain Tiles (SRTM).</p><p>Asfalto de Rob Tuytel y cielo de Greg Zaal y Jarod Guest, Poly Haven (CC0). Fachadas, vegetación, sonido y cartelería procedurales y originales.</p><p>Navegación de NPC con el motor npc_nav (1ACC0184 Complejidad Algorítmica, UPC). Desarrollo asistido por herramientas de IA.</p>')
     else if(page==='settings'){
       panel('Ajustes','<div class="settings"><label>Calidad gráfica<select id="quality">'+qualities.map(q=>'<option>'+q+'</option>').join('')+'</select></label><label>Hora del distrito<input id="hour" type="range" min="0" max="23.9" step=".1"></label><label>Visitar lugar<select id="spot">'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label><p>En cámara libre, usa WASD para moverte, Q/E para bajar o subir y arrastra para mirar.</p></div>')
       const q=el<HTMLSelectElement>('quality'),h=el<HTMLInputElement>('hour'),spot=el<HTMLSelectElement>('spot')
@@ -90,15 +92,21 @@ async function boot(){
       e.preventDefault();if(e.code==='F3')district?.toggleLab();else void district?.compare()
     }
   })
+  const minimap=new Minimap(el<HTMLCanvasElement>('radar'),view.index,view.edge),look=new Vector3()
   let last=performance.now(), labelAt=0
   function frame(now:number){const dt=Math.min(.1,(now-last)/1000);last=now
     survey.update(dt);district?.update(dt);view.render(dt)
     if(playing && !dialog.open && activities){
       const msg=activities.update(dt);el('objective').hidden=!msg;el('objective').textContent=msg
     }else el('objective').hidden=true
+    if(playing&&district){
+      view.camera.getWorldDirection(look)
+      const s=district.life.status,car=Boolean(s.vehicle)
+      const [px,pz]=free?[view.camera.position.x,view.camera.position.z]:[district.life.position.x,district.life.position.z]
+      minimap.draw(px,pz,-Math.PI/2-Math.atan2(look.z,look.x),s.health/100,s.armor/100,car?.7:1.15)
+    }
     if(playing&&district&&now-labelAt>550){
       labelAt=now;const [x,z]=free?[view.camera.position.x,view.camera.position.z]:district.position
-      drawAtlas(el<HTMLCanvasElement>('radar'),view.index,[x,z])
       let closest=Infinity
       for(const [key,p] of Object.entries(POI)){const d=Math.hypot(p[0]-x,p[1]-z);if(d<closest){closest=d;el('place').textContent=labels[key as keyof typeof POI]}}
     }
@@ -106,6 +114,7 @@ async function boot(){
   requestAnimationFrame(frame)
   const {enterDistrict}=await import('./gameplay/district')
   district=await enterDistrict(view,canvas,notice)
+  if(import.meta.env.DEV)Object.assign(window,{__district:district})
   const activityModule=await import('./gameplay/activities')
   activities=new activityModule.Activities(district.residents,district.overlay,{panel,notice,close:()=>dialog.close(),play:()=>{free=false;activate(true)}})
   el('toggle-lab').hidden=false;controls()

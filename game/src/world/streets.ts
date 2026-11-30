@@ -59,6 +59,8 @@ export function buildTerrain(index: CityIndex) {
     const ids = earcut(park.flat()), ground = layer('turf', park[0][0], park[0][1])
     for (let i = 0; i < ids.length; i += 3) {
       const [a, b, c] = [ids[i], ids[i + 1], ids[i + 2]].map(k => P(park[k][0], park[k][1], .03))
+      // Malecón parks overhang the cliff in OSM; keep only the lawn on the plateau.
+      if (Math.min(a[1], b[1], c[1]) < -.3) continue
       ground.triangle(c, b, a)
     }
   }
@@ -86,6 +88,8 @@ export function buildTerrain(index: CityIndex) {
   const head = lampHeadMaterial(), poolMat = lampPoolMaterial()
   const pole = new CylinderGeometry(.6, 1, 1, 8), bar = new BoxGeometry(), poolGeo = new PlaneGeometry(1, 1)
   const lamps: Point[] = [], verges: Point[] = []
+  /** Glow pool for lamps placed elsewhere (park lanterns). */
+  function pool(x: number, z: number, size = 11) { lamps.push([x, z]); pools.put(poolGeo, poolMat, x, groundY(x, z) + .12, z, size, size, 1, '#ffffff', 0, 0, -Math.PI / 2) }
   function lamp(x: number, z: number, yaw: number, tall: boolean) {
     const y = groundY(x, z), h = tall ? 9 : 7.2, arm = tall ? 2.2 : 1.6
     lamps.push([x, z])
@@ -234,12 +238,16 @@ export function buildTerrain(index: CityIndex) {
   const seaMesh = sea.mesh(materials.sea); seaMesh.receiveShadow = false; group.add(seaMesh)
   for (const e of sections.values()) group.add(e.shape.mesh(materials[e.layer]))
   furniture.finish(group)
-  const glow = new Group(); pools.finish(glow)
-  glow.traverse(o => { o.castShadow = false; o.receiveShadow = false; o.renderOrder = 2 })
-  group.add(glow)
 
   return {
     group, asphalt, edge, coast, groundY, lamps, verges,
+    /** Adds glow pools for other light points (park lanterns) and builds the glow layer once. */
+    lights(extra: Point[]) {
+      for (const [x, z] of extra) pool(x, z)
+      const glow = new Group(); pools.finish(glow)
+      glow.traverse(o => { o.castShadow = false; o.receiveShadow = false; o.renderOrder = 2 })
+      group.add(glow)
+    },
     wet(on: boolean) { surfaceWet.value = on ? 1 : 0 },
     update(night: number) { surfaceNight.value = night },
   }

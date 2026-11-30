@@ -48,6 +48,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   sun.shadow.normalBias=.08;sun.shadow.bias=-.0002
   scene.add(sky,sun,sun.target,hemi)
   const terrain=buildTerrain(index),landmarks=buildLandmarks(index,terrain.edge),buildings=streamBuildings(index)
+  terrain.lights(landmarks.lamps)
   const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY)
   scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group)
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
@@ -62,7 +63,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     env=pmrem.fromEquirectangular(hdr);scene.environment=env.texture;hdr.dispose();pmrem.dispose()
   })
   let hour=10.5,chunkTick=1,timeScale=1/30,scale=1,frames=0,window_=0,frameNo=0
-  const clear=new Color('#c6d3d9'),grey=new Color('#c4c6c3'),dusk=new Color('#d7b293'),nightFog=new Color('#1a222c')
+  const clear=new Color('#c6d3d9'),grey=new Color('#c4c6c3'),dusk=new Color('#d7b293'),nightFog=new Color('#3a3433')
   const direction=new Vector3(),focus=new Vector3(),tmp=new Color()
   function resize() {
     const width=canvas.clientWidth||window.innerWidth,height=canvas.clientHeight||window.innerHeight
@@ -129,8 +130,9 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     sun.intensity=4.6*smooth(-.02,.25,up)*(1-.7*cloud)
     sun.color.setRGB(1,.95-.25*golden,.86-.42*golden)
     sun.shadow.intensity=1-.6*cloud
-    hemi.intensity=(.08+.22*daylight)*(1+.8*cloud*daylight)
-    hemi.color.setRGB(.55+.25*daylight,.62+.22*daylight,.78+.08*daylight)
+    hemi.intensity=(.08+.22*daylight)*(1+.8*cloud*daylight)+.22*night
+    // At night the stratus deck glows sodium-orange from the city below.
+    hemi.color.setRGB(.55+.25*daylight+.35*night,.62+.22*daylight+.08*night,.78+.08*daylight-.3*night)
     scene.environmentIntensity=.02+daylight*(.2+.32*cloud)
     tmp.copy(clear).lerp(grey,cloud).lerp(dusk,golden*(1-.5*cloud)).lerp(nightFog,night)
     fog.color.copy(tmp)
@@ -148,7 +150,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     if(effects)effects.render()
     else renderer.render(scene,camera)
   }
-  return {scene,camera,index,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
+  return {scene,camera,index,edge:terrain.edge,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
     setTimeScale:(s:number)=>{timeScale=s},sun:direction,dispose:()=>{
     disposed=true;observer.disconnect();buildings.dispose();env?.dispose();asphalt.dispose();effects?.dispose();renderer.dispose()
   }}

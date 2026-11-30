@@ -1,12 +1,14 @@
 import { BufferGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, MeshStandardNodeMaterial, Object3D, Vector3 } from 'three/webgpu'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { abs, attribute, float, fract, mix, normalWorld, positionWorld, smoothstep, step, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { abs, attribute, cameraPosition, float, fract, mix, normalWorld, positionWorld, smoothstep, step, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { noise2 } from '../render/noise'
 import type { Point } from './geography'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 const p: N = positionWorld
+/** Foliage dissolves within ~2 m of the camera so leaves never fill the screen. */
+const nearFade: N = smoothstep(1.2, 2.6, cameraPosition.sub(positionWorld).length())
 
 function noise3(x: number, y: number, z: number) {
   const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453
@@ -123,7 +125,7 @@ function cardMaterial() {
   m.side = DoubleSide
   const q: N = uv().sub(.5).mul(2)
   const leaves = noise2(uv().add(p.x.add(p.z).mul(.37)), 5.5, 3)
-  m.opacityNode = step(q.length().mul(.75).add(float(1).sub(leaves).mul(.6)), .78)
+  m.opacityNode = step(q.length().mul(.75).add(float(1).sub(leaves).mul(.6)), .78).mul(nearFade)
   m.alphaTest = .5
   return m
 }
@@ -149,7 +151,7 @@ function frondMaterial() {
   const leaflet = step(fract(t.mul(34).add(s.mul(2.2))), .62)
   const outline = step(s, float(1).sub(t.mul(.35)))
   const alive = smoothstep(.06, .12, t)
-  m.opacityNode = rachis.max(leaflet.mul(outline)).mul(alive)
+  m.opacityNode = rachis.max(leaflet.mul(outline)).mul(alive).mul(nearFade)
   m.alphaTest = .5
   const dry = smoothstep(.55, .95, noise2(p.xz, .9, 0))
   m.colorNode = vec4(mix(mix(vec3(.12, .2, .06), vec3(.22, .29, .1), t), vec3(.36, .3, .16), dry.mul(.6)), 1)

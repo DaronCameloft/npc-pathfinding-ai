@@ -95,11 +95,15 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
     uiTime+=dt;if(uiTime<.25)return
     uiTime=0;lastPosition=[life.position.x,life.position.z]
     const h=view.getHour(),s=life.status
-    get('clock').textContent='MIRAFLORES　'+String(Math.floor(h)).padStart(2,'0')+':'+String(Math.floor((h%1)*60)).padStart(2,'0')
+    get('clock').textContent=String(Math.floor(h)).padStart(2,'0')+':'+String(Math.floor((h%1)*60)).padStart(2,'0')+'  ·  MIRAFLORES'
     ;(get('health') as HTMLMeterElement).value=s.health;(get('armor') as HTMLMeterElement).value=s.armor
-    get('equipment').textContent=s.vehicle?s.vehicle+' · '+s.speed+' km/h · '+s.radio:s.weapon
-    get('wanted').textContent=residents.wanted?'Búsqueda　'+'☀ '.repeat(residents.wanted):''
-    get('hint').textContent=free?'Cámara libre · WASD / Q / E　 V · Volver':s.interaction
+    get('equipment').textContent=s.vehicle?'':s.weapon
+    get('speedo').hidden=!s.vehicle
+    if(s.vehicle){get('speed').textContent=String(s.speed);get('vehicle').textContent=s.vehicle;get('radio').textContent=s.radio?'♪ '+s.radio:''}
+    get('wanted').innerHTML=residents.wanted?Array.from({length:5},(_,i)=>'<i class="'+(i<residents.wanted?'on':'')+'"></i>').join(''):''
+    get('crosshair').hidden=free||Boolean(s.vehicle)||s.weapon==='Puños'
+    const hint=free?'Cámara libre · WASD / Q / E · V para volver':s.interaction
+    get('hint').innerHTML=hint.replace(/^([A-Z]) · /,'<kbd>$1</kbd>')
     get('traffic-stats').textContent=queue.metrics.rate+' peticiones/s　·　'+queue.metrics.latency+' ms de media'
     if(residents.lastRepair.length)get('replan').textContent='Reexpansión · '+residents.lastRepair.map(p=>(algorithms[p.algoritmo]??p.algoritmo)+' '+p.metricas.nodos_expandidos+' celdas').join(' / ')
   }
