@@ -23,7 +23,7 @@ if(qualities.includes(params.get('calidad') as Quality))quality=params.get('cali
 
 async function boot(){
   const view=await createCityView(canvas,quality),survey=new Survey(view.camera,canvas)
-  if(import.meta.env.DEV)Object.assign(window,{__view:view})
+  if(import.meta.env.DEV)Object.assign(window,{__view:view,__survey:survey})
   let playing=false,free=false,place:keyof typeof POI='kennedy'
   let district:Awaited<ReturnType<typeof enterDistrict>>|undefined
   let activities:Activities|undefined

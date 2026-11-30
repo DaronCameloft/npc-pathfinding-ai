@@ -2,7 +2,8 @@ import type { Cell } from '../world/geography'
 import { FOOT, ROAD, type Grid } from './navgrid'
 import { RequestQueue, wait } from './request-queue'
 
-export const base = (import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://npc-nav-api.onrender.com' : 'http://localhost:8000')).replace(/\/$/, '')
+// Dev goes through the Vite proxy (vite.config.ts); production talks to the deployed API.
+export const base = (import.meta.env.DEV ? '/engine' : import.meta.env.VITE_API_URL || 'https://npc-nav-api.onrender.com').replace(/\/$/, '')
 export const queue = new RequestQueue()
 export const algorithms: Record<string,string> = { bfs:'BFS', dijkstra:'Dijkstra', voraz:'Voraz', astar:'A*', dstar_lite:'D* Lite' }
 export type Stats = { nodos_expandidos: number; tiempo_ms: number }
@@ -61,7 +62,7 @@ export const api = {
 
 // Importing a city is expensive. After an ambiguous upload timeout, poll for
 // completion rather than queueing duplicate Dijkstra batches on the free host.
-export async function register(grid: Grid, status:(s:string)=>void): Promise<Verification> {
+export async function register(grid: Grid, status:(s:string)=>void, retry = true): Promise<Verification> {
   try {
     const result = await request<{comprobacion:Verification}>('/mapas',{nombre:grid.name,mapa:grid.text,escenarios:null})
     return result.comprobacion
@@ -79,8 +80,13 @@ export async function register(grid: Grid, status:(s:string)=>void): Promise<Ver
     }
   }
   const stored = await read(() => request<{filas:string[]}>('/mapas/'+grid.name))
-  if (stored.filas.length !== grid.rows.length || stored.filas.some((row,i)=>row!==grid.rows[i]))
-    throw Error('La rejilla del servidor difiere de la ciudad. El equipo debe actualizar el mapa importado.')
+  if (stored.filas.length !== grid.rows.length || stored.filas.some((row,i)=>row!==grid.rows[i])) {
+    // The city was rebuilt since the last import: replace the stored grid once and re-import it.
+    if (!retry) throw Error('La rejilla del servidor difiere de la ciudad.')
+    status('Actualizando el mapa '+grid.name.replace('miraflores_','')+' en el motor…')
+    await request<void>('/mapas/'+grid.name, undefined, 'DELETE')
+    return register(grid, status, false)
+  }
   const cases = await read(() => request<{escenarios:{indice:number;optimo:number}[]}>('/mapas/'+grid.name+'/escenarios?limite=20'))
   const sample = cases.escenarios.filter((_,i)=>i%2===0).slice(0,10)
   let correctos = 0

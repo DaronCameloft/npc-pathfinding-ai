@@ -11,15 +11,18 @@ type View={scene:Scene;camera:PerspectiveCamera;index:CityIndex;getHour:()=>numb
 const get=(id:string)=>document.getElementById(id)!
 export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s:string)=>void){
   const [foot,road]=await Promise.all([Grid.load(FOOT),Grid.load(ROAD)])
+  let crowd:Crowd|undefined
   const overlay=new Overlay(view.scene)
   const life=await createStreetLife(view.scene,view.camera,canvas,{
     spawn:foot.snap(POI.kennedy),canWalk:(x,z)=>view.collision.walk(x,z),roads:view.index.roads.filter(r=>r.drive),signals:view.index.signals,obstacles:view.obstacles,
     onCrime:n=>residents.crime(n),onMessage:notice,onBlock:(x,z)=>{if(road.walk(x,z))residents.barrier(road.closest(x,z),false)},
-    onDriverFlee:(id,x,z)=>residents.flee(id,x,z)
+    onDriverFlee:(id,x,z)=>residents.flee(id,x,z),
+    onMelee:(o,d,r)=>crowd?.melee(o,d,r)??false,onShot:(o,d,r)=>crowd?.shoot(o,d,r)??Infinity,
+    onVehicle:(p,y,w,l,s)=>crowd?.vehicle(p,y,w,l,s)??0,
   })
   const residents=new Residents(foot,road,life,notice)
   // Ambient pedestrians on sidewalks and park paths (independent of the pathfinding engine).
-  const crowd=new Crowd(view.scene,view.index.roads)
+  crowd=new Crowd(view.scene,view.index.roads)
   const status=(text:string)=>get('engine').textContent=text
   let connecting=false
   async function connect(){
@@ -94,7 +97,7 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
   function update(dt:number){
     life.setNight(view.getHour()<6||view.getHour()>18.3)
     if(active)residents.update(dt,[life.position.x,life.position.z])
-    life.update(dt);crowd.update(dt,life.position,view.camera.position);overlay.update(dt,residents.featured)
+    life.update(dt);crowd!.update(dt,life.position,view.camera.position);overlay.update(dt,residents.featured)
     uiTime+=dt;if(uiTime<.25)return
     uiTime=0;lastPosition=[life.position.x,life.position.z]
     const h=view.getHour(),s=life.status

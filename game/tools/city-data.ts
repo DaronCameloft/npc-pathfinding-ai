@@ -16,6 +16,8 @@ export interface City {
   trees: Point[]; palms: Point[]; furniture: Point[]; lamps: Point[]; signals: Point[]; crossings: Point[]
   /** Park trees (big ficus canopies), benches [x, z, yaw facing the path] and waste bins. */
   parkTrees: Point[]; benches: [number, number, number][]; bins: Point[]
+  /** Storefront signs of named OSM businesses: [x, z, yaw (outward), width, height, name, category]. */
+  signs: [number, number, number, number, number, string, string][]
   beaches: Point[][]; pitches: Point[][]
 }
 
@@ -142,13 +144,14 @@ function kindOf(tags:Record<string,string>, floors:number) {
 export async function readCity():Promise<City> {
   const snapshot = JSON.parse(await readFile(new URL('../data/miraflores.osm.json',import.meta.url),'utf8')) as { elements: Element[] }
   const ghsl = JSON.parse(await readFile(new URL('../data/ghsl-heights.json',import.meta.url),'utf8').catch(()=>'{}')) as Record<string,number>
-  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[], parkTrees:[], benches:[], bins:[] }
+  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[], parkTrees:[], benches:[], bins:[], signs:[] }
   const included = new Set<number>()
   for(const el of snapshot.elements) if(el.type==='relation' && el.tags?.building) {
     for(const m of el.members||[]) if(m.role==='outer') included.add(m.ref)
   }
   const vehicle = new Set(['motorway','motorway_link','trunk','trunk_link','primary','primary_link','secondary','secondary_link','tertiary','tertiary_link','residential','unclassified','service','living_street','road'])
   const shopNodes: Point[] = []
+  const named: { p: Point; name: string; cat: string }[] = []
   const pending: { el: Element, ring: Point[], holes: Point[][] }[] = []
   for (const el of snapshot.elements) {
     const t = el.tags||{}
@@ -162,6 +165,8 @@ export async function readCity():Promise<City> {
       if(t.amenity==='bench') city.furniture.push(p)
       if(t.amenity==='waste_basket') city.bins.push(p)
       if(t.shop || ['restaurant','cafe','bar','fast_food','bank','pharmacy','ice_cream','pub'].includes(t.amenity)) shopNodes.push(p)
+      const cat = t.shop ? 'shop:' + t.shop : t.amenity ? 'amenity:' + t.amenity : t.tourism ? 'tourism:' + t.tourism : ''
+      if (t.name && cat && !/^amenity:(bench|waste_basket|parking|parking_entrance|bicycle_parking|vending_machine|atm|toilets|fountain|drinking_water|post_box|telephone)$/.test(cat)) named.push({ p, name: t.name, cat })
       continue
     }
     const line = coordinates(el.geometry)
@@ -237,7 +242,46 @@ export async function readCity():Promise<City> {
     city.buildings.push({ ring, holes, height:Math.round(height*10)/10, base: roofOnly ? Math.max(2.6, height-.7) : 0,
       floors, style:Math.floor(hash(el.id,5)*8), id:el.id, kind, shop, name:t.name, estimated })
   }
-  // --- Park dressing ---------------------------------------------------------------------
+  // --- Real storefront signs: each named business goes on the nearest facade edge ------------
+  const edges = new Segments(20), edgeInfo = new Map<string, { b: Building; a: Point; c: Point }>()
+  for (const b of city.buildings) for (let i = 0; i < b.ring.length; i++) {
+    const a = b.ring[i], c2 = b.ring[(i + 1) % b.ring.length]
+    if (Math.hypot(c2[0] - a[0], c2[1] - a[1]) < 2.5) continue
+    edges.add(a, c2); edgeInfo.set(a.join(',') + '|' + c2.join(','), { b, a, c: c2 })
+  }
+  // Named buildings (department stores, banks, hotels…) also get a sign on their longest street side.
+  for (const { el, ring } of pending) {
+    const t = el.tags ?? {}
+    if (!t.name || !(t.shop || t.amenity || t.tourism)) continue
+    const c = centroid(ring)
+    named.push({ p: c, name: t.name, cat: t.shop ? 'shop:' + t.shop : t.amenity ? 'amenity:' + t.amenity : 'tourism:' + t.tourism })
+  }
+  const used = new Map<string, number>()
+  for (const { p, name, cat } of named) {
+    let best = 18, pick: { b: Building; a: Point; c: Point } | undefined, foot: Point = p
+    for (const info of edgeInfo.values()) {
+      const { a, c: c2 } = info
+      if (Math.abs(a[0] - p[0]) > 40 || Math.abs(a[1] - p[1]) > 40) continue
+      const dx = c2[0] - a[0], dz = c2[1] - a[1], t = Math.max(.1, Math.min(.9, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz)))
+      const q: Point = [a[0] + dx * t, a[1] + dz * t], d = Math.hypot(q[0] - p[0], q[1] - p[1])
+      // Prefer edges that face a street.
+      const street = streets.distance(q, 30) < 18 ? 0 : 6
+      if (d + street < best) { best = d + street; pick = info; foot = q }
+    }
+    if (!pick) continue
+    const { a, c: c2, b } = pick, dx = c2[0] - a[0], dz = c2[1] - a[1], len = Math.hypot(dx, dz)
+    // Outward normal: the side of the edge away from the building's centroid.
+    const cen = centroid(b.ring); let nx = dz / len, nz = -dx / len
+    if ((foot[0] - cen[0]) * nx + (foot[1] - cen[1]) * nz < 0) { nx = -nx; nz = -nz }
+    // Several businesses on one edge are spread along it.
+    const k = a.join(',') + '|' + c2.join(','), n = used.get(k) ?? 0; used.set(k, n + 1)
+    const width = Math.min(len * .8, Math.max(2.2, Math.min(7, name.length * .3)))
+    const shift = n === 0 ? 0 : (n % 2 ? 1 : -1) * Math.ceil(n / 2) * (width + .5)
+    const fx = foot[0] + dx / len * shift, fz = foot[1] + dz / len * shift
+    const height = b.kind === KIND.house ? 2.6 : Math.min(b.height - .4, b.shop ? 3.6 : 3.2)
+    city.signs.push([Math.round((fx + nx * .14) * 100) / 100, Math.round((fz + nz * .14) * 100) / 100, Math.round(Math.atan2(nx, nz) * 1000) / 1000,
+      Math.round(width * 10) / 10, Math.round(height * 10) / 10, name.slice(0, 34), cat])
+  }  // --- Park dressing ---------------------------------------------------------------------
   const paths = new Segments(20), pathList: [Point, Point][] = []
   for (const r of city.roads) if (!r.drive) for (let i=1;i<r.points.length;i++) { paths.add(r.points[i-1], r.points[i]); pathList.push([r.points[i-1], r.points[i]]) }
   const inPark = (p: Point) => city.parks.some(ring => pointInRing(p, ring))

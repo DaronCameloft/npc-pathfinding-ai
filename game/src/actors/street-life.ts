@@ -18,6 +18,10 @@ export interface StreetOptions {
   onBlock?: (x: number, z: number) => void
   onMessage?: (text: string) => void
   onDriverFlee?: (id: string, x: number, z: number) => void
+  /** Ambient crowd hooks: melee strike, bullet ray (returns hit distance) and car contact (returns hits). */
+  onMelee?: (origin: Vector3, dir: Vector3, reach: number) => boolean
+  onShot?: (origin: Vector3, dir: Vector3, reach: number) => number
+  onVehicle?: (position: Vector3, yaw: number, halfW: number, halfL: number, speed: number) => number
 }
 
 const weapons = ['Puños', 'Pistola', 'Escopeta', 'Subfusil'] as const
@@ -354,12 +358,17 @@ export class StreetLife {
     } else {
       view.set(0, 0, 1).applyQuaternion(this.avatar.root.quaternion)
       origin.copy(this.position); origin.y += 1.06
-      const hit = this.physics.ray(origin, view, this.combo === 2 ? 2.15 : 1.75)
+      const reach = this.combo === 2 ? 2.15 : 1.75
+      const hit = this.physics.ray(origin, view, reach)
       if (hit?.collider.isSensor()) { this.cast.strike(hit.collider.handle, view); this.options.onCrime?.(1) }
+      else if (this.options.onMelee?.(origin, view, reach)) { this.options.onCrime?.(1); this.sound.impact(this.avatar.root, false) }
     }
   }
   private hitSurface(from: Vector3, direction: Vector3, reach: number) {
     const hit = this.physics.ray(from, direction, reach)
+    // Bodies in the crowd stop the bullet before walls or cars behind them.
+    const body = this.options.onShot?.(from, direction, hit ? hit.timeOfImpact : reach) ?? Infinity
+    if (body < Infinity) { this.options.onCrime?.(2); return }
     if (!hit) return
     this.cast.strike(hit.collider.handle, direction)
     if (hit.collider.isSensor()) return
@@ -512,6 +521,8 @@ export class StreetLife {
       }
       if (item === this.driving) {
         this.runSpeed = speed
+        const r = item.model.root, hits = this.options.onVehicle?.(r.position, r.rotation.y, item.model.spec.w / 2, item.model.spec.l / 2, speed) ?? 0
+        if (hits) { this.options.onCrime?.(3); this.sound.impact(r, false); this.options.onMessage?.('¡Atropello!') }
         this.position.copy(item.model.root.position)
         if (this.avatar.root.visible) {
           this.avatar.root.position.copy(item.model.root.position)

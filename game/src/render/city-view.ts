@@ -9,6 +9,7 @@ import { buildParked } from '../world/parked'
 import { buildParks } from '../world/parks'
 import { Collision } from '../world/collision'
 import { buildStreetProps } from '../world/street-props'
+import { streamSigns } from '../world/signs'
 import { loadVehicles, vehicleNight } from '../actors/vehicles'
 import { loadPeople } from '../actors/people'
 import { streamBuildings } from './chunks'
@@ -59,13 +60,14 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY,index.parkTrees??[])
   const parked=buildParked(terrain.parking,terrain.groundY)
   const props=buildStreetProps(index,terrain.groundY)
+  const signs=streamSigns(index.signs??[])
   const collision=new Collision(index.footprints??[],terrain.edge)
   // Small static obstacles: trunks, poles, benches and bins (plus the parked cars).
   const trunk=(r:number)=>([x,z]:number[])=>({x,z,yaw:0,hw:r,hh:3,hl:r})
   const obstacles=[...parked.obstacles,...[...index.trees,...(index.parkTrees??[]),...(index.palms??[]),...terrain.verges].map(trunk(.32)),
     ...[...terrain.lamps,...parks.lamps].map(trunk(.13)),...(index.bins??[]).map(trunk(.26)),
     ...(index.benches??[]).map(([x,z,yaw])=>({x,z,yaw,hw:.98,hh:.3,hl:.26}))]
-  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group,props.group)
+  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group,props.group,signs.group)
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)
@@ -157,7 +159,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     landmarks.update(dt,camera.position,night)
     terrain.update(night);vehicleNight.value=night
     if(chunkTick>.26){
-      chunkTick=0;buildings.update(camera.position,profiles[quality][1],night);vegetation.update(camera.position,quality==='Bajo'?150:quality==='Medio'?210:280);parked.update(camera.position,quality==='Bajo'?140:200)
+      chunkTick=0;buildings.update(camera.position,profiles[quality][1],night);vegetation.update(camera.position,quality==='Bajo'?150:quality==='Medio'?210:280);parked.update(camera.position,quality==='Bajo'?140:200);signs.update(camera.position)
       const near=terrain.lamps.map(p=>({p,d:(p[0]-camera.position.x)**2+(p[1]-camera.position.z)**2})).sort((a,b)=>a.d-b.d)
       lights.forEach((l,i)=>{l.visible=night>.05&&quality!=='Bajo'&&Boolean(near[i])&&near[i].d<5000
         if(l.visible){l.position.set(near[i].p[0],6.6,near[i].p[1]);l.intensity=night*90}})
