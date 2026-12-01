@@ -13,6 +13,8 @@ export interface Walker {
   person: AnimatedPerson; walk: Walk; s: number; speed: number; pause: number; yaw: number; down: number; slide: Vector3; panic: number
   /** Planned lanes after the current one (A* on the sidewalk graph) and where they lead. */
   route: Walk[]; goal?: [number, number, number]; expanded: number; snap: boolean
+  /** Sidestep across the lane (metres) and how long the player has blocked the way. */
+  side: number; blocked: number; goalWalk?: Walk
 }
 export interface CrowdOptions {
   camera: PerspectiveCamera
@@ -90,8 +92,8 @@ export class Crowd {
       let l = this.cells.get(c); if (!l) this.cells.set(c, l = []); l.push(w)
     }
   }
-  private pose(w: Walk, s: number): [number, number, number] {
-    const x = w.a[0] + w.ux * s - w.uz * w.offset, z = w.a[1] + w.uz * s + w.ux * w.offset
+  private pose(w: Walk, s: number, side = 0): [number, number, number] {
+    const x = w.a[0] + w.ux * s - w.uz * (w.offset + side), z = w.a[1] + w.uz * s + w.ux * (w.offset + side)
     return [x, w.ya === undefined ? this.options.stand(x, z) : w.ya + (w.yb! - w.ya) * s / w.len, z]
   }
   /** True when a body at this point would be inside the camera's view (or very close). */
@@ -111,7 +113,7 @@ export class Crowd {
     return undefined
   }
   /** A* over lane ends from the end of `from` to the start of `target` (budgeted). */
-  private astar(from: Walk, target: Walk, budget = 2500) {
+  private astar(from: Walk, target: Walk, budget = 2500, avoid?: Walk) {
     const goal = target.from, [gx, gz] = target.a, gy = target.ya ?? 0
     const h = (w: Walk) => Math.hypot(w.b[0] - gx, w.b[1] - gz, ((w.yb ?? 0) - gy) * 2)
     const open = new Heap<Walk>(), g = new Map<Walk, number>(), parent = new Map<Walk, Walk | undefined>()
@@ -126,7 +128,7 @@ export class Crowd {
       }
       const base = g.get(w)!
       for (const n of w.out) {
-        if (n === w.rev) continue
+        if (n === w.rev || n === avoid || n.rev === avoid) continue
         const cost = base + n.len + Math.abs((n.yb ?? 0) - (n.ya ?? 0)) * 2
         if (cost < (g.get(n) ?? Infinity)) { g.set(n, cost); parent.set(n, w); open.push(n, cost + h(n)) }
       }
@@ -145,7 +147,7 @@ export class Crowd {
       const d = Math.hypot(t.a[0] - x, t.a[1] - z)
       if (d < 30 || d > 140 || Math.abs((t.ya ?? y) - y) > 20) continue
       const { route, expanded } = this.astar(k.walk, t)
-      if (route?.length) { k.route = route; k.expanded = expanded; k.goal = this.pose(t, 0); return }
+      if (route?.length) { k.route = route; k.expanded = expanded; k.goal = this.pose(t, 0); k.goalWalk = t; return }
     }
     // No destination reachable within budget: wander a few lanes, preferring to go straight.
     const route: Walk[] = []
@@ -158,7 +160,21 @@ export class Crowd {
       for (let j = 0; j < options.length; j++) { r -= weights[j]; if (r <= 0) { next = options[j]; break } }
       route.push(next); w = next
     }
-    k.route = route; k.expanded = 0; k.goal = route.length ? this.pose(route[route.length - 1], route[route.length - 1].len) : undefined
+    k.route = route; k.expanded = 0; k.goal = route.length ? this.pose(route[route.length - 1], route[route.length - 1].len) : undefined; k.goalWalk = undefined
+  }
+  /**
+   * The player stands in the way: turn round and plan again to the same destination without the
+   * blocked lane (F3 shows the new route).
+   */
+  private detour(k: Walker) {
+    const back = k.walk.rev
+    if (!back) return
+    const blocked = k.walk
+    k.walk = back; k.s = Math.max(0, back.len - k.s); k.blocked = -3
+    const target = k.goalWalk
+    const found = target ? this.astar(back, target, 2500, blocked) : undefined
+    if (found?.route?.length) { k.route = found.route; k.expanded = found.expanded }
+    else { k.route = []; this.plan(k) }
   }
   /** Points of a walker's remaining plan: its feet, the end of the current lane, then each lane end. */
   upcoming(k: Walker) {
@@ -179,7 +195,7 @@ export class Crowd {
       const d = tmp.copy(k.person.root.position).sub(origin), dy = d.y
       d.setY(0)
       const dist = d.length()
-      if (dist < reach + .35 && Math.abs(dy + 1) < 1.2 && d.normalize().dot(tmp2.copy(dir).setY(0).normalize()) > .55) { this.knock(k, tmp2.multiplyScalar(2.5)); return true }
+      if (dist < reach + .45 && Math.abs(dy + 1) < 1.3 && d.normalize().dot(tmp2.copy(dir).setY(0).normalize()) > .35) { this.knock(k, tmp2.multiplyScalar(2.5)); return true }
     }
     return false
   }
@@ -223,7 +239,7 @@ export class Crowd {
       const at = this.pick(player, 6, 120, camera, this.frame > 2), person = at && makeAnimatedPerson(Math.floor(Math.random() * 1e6))
       if (!at || !person) return
       this.scene.add(person.root)
-      const k: Walker = { person, walk: at.w, s: at.s, speed: 1.1 + Math.random() * .5, pause: Math.random() < .3 ? 4 + Math.random() * 10 : 0, yaw: Math.atan2(at.w.ux, at.w.uz), down: 0, slide: new Vector3(), panic: 0, route: [], expanded: 0, snap: true }
+      const k: Walker = { person, walk: at.w, s: at.s, speed: 1.1 + Math.random() * .5, pause: Math.random() < .3 ? 4 + Math.random() * 10 : 0, yaw: Math.atan2(at.w.ux, at.w.uz), down: 0, slide: new Vector3(), panic: 0, route: [], expanded: 0, snap: true, side: 0, blocked: 0 }
       this.walkers.push(k)
     }
     this.planned = 0
@@ -244,6 +260,20 @@ export class Crowd {
         if (at) { k.walk = at.w; k.s = at.s; k.route = []; k.goal = undefined; k.snap = true }
       }
       let moving = k.panic > 0 ? 4.6 : k.speed
+      // Local avoidance: someone (the player) ahead on the lane makes the walker step aside and slow
+      // down; if the way stays blocked, it turns round and replans.
+      {
+        const dx = player.x - root.position.x, dz = player.z - root.position.z
+        const along = dx * k.walk.ux + dz * k.walk.uz, across = dx * -k.walk.uz + dz * k.walk.ux - k.side
+        let want = 0
+        if (along > -.4 && along < 4.5 && Math.abs(across) < 1.25 && Math.abs(player.y - root.position.y) < 1.5) {
+          want = across > 0 ? -1 : 1
+          if (along < 1.4 && Math.abs(across) < .75) { moving = Math.min(moving, .25); k.blocked += dt } else k.blocked = Math.max(0, k.blocked - dt)
+        } else k.blocked = Math.max(Math.min(0, k.blocked + dt), k.blocked - dt)
+        const limit = k.walk.offset > 0 ? .85 : 1.1
+        k.side += (Math.max(-limit, Math.min(limit, want * 1.15)) - k.side) * (1 - Math.exp(-dt * 3.5))
+        if (k.blocked > 1.1 && k.panic <= 0) this.detour(k)
+      }
       if (k.panic > 0) { k.panic -= dt; k.pause = 0 }
       if (k.pause > 0) { k.pause -= dt; moving = 0 }
       else if (Math.random() < dt / 40) k.pause = 3 + Math.random() * 9
@@ -259,7 +289,7 @@ export class Crowd {
         }
         if (next) { k.s -= k.walk.len; k.walk = next } else { k.pause = 2; k.s = k.walk.len }
       }
-      const [x, y, z] = this.pose(k.walk, Math.min(k.s, k.walk.len))
+      const [x, y, z] = this.pose(k.walk, Math.min(k.s, k.walk.len), k.side)
       // After a fall the body may be off the lane: walk back to it smoothly (a recycled walker jumps).
       const near = k.snap ? 1 : 1 - Math.exp(-dt * 8)
       k.snap = false

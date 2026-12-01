@@ -11,8 +11,10 @@ export class Walker {
   busy=false
   last=-Infinity
   sequence=0
+  /** Seconds the player has been standing in this NPC's way. */
+  waiting=0
   constructor(readonly id:string, public pos:Point, readonly kind:'pedestrian'|'police'='pedestrian'){}
-  assign(path:Cell[]) { this.path=path;this.cursor=0;this.done=path.length<2; if(path.length)this.pos=celdaAMundo(...path[0]) }
+  assign(path:Cell[],keep=false) { this.path=path;this.cursor=0;this.done=path.length<2; if(path.length&&!keep)this.pos=celdaAMundo(...path[0]) }
   remaining(){return this.path.slice(this.cursor)}
   step(meters:number) {
     while(meters>0 && this.cursor+1<this.path.length){
@@ -135,11 +137,31 @@ export class Residents {
       if(!(e instanceof EngineError && e.status===404))this.report(e)
     }finally{a.busy=false}
   }
+  /** True when the player stands within ~2 m ahead of the NPC (they stop instead of walking through). */
+  private inWay(a:Walker,player:Point){
+    const dx=player[0]-a.pos[0],dz=player[1]-a.pos[1],d=Math.hypot(dx,dz)
+    return d<2.2&&(dx*Math.sin(a.heading)+dz*Math.cos(a.heading))>-.3*d
+  }
+  /**
+   * The engine plans a new route to the same destination with the cells around the player blocked
+   * (A* on the pedestrian grid), so the NPC walks round instead of waiting.
+   */
+  private async detour(a:Walker,player:Point){
+    if(a.busy||a.path.length<2)return
+    a.busy=true;a.waiting=-2.5
+    const start=this.foot.closest(...a.pos),end=a.path[a.path.length-1],[pr,pc]=this.foot.closest(...player,4)
+    const blocks:Cell[]=[]
+    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const c:Cell=[pr+i,pc+j];if(this.foot.open(c)&&!same(c,start)&&!same(c,end))blocks.push(c)}
+    try{const r=await api.route(FOOT,start,end,[...this.blocked.filter(c=>this.foot.open(c)&&!same(c,start)&&!same(c,end)),...blocks],1);if(r.ruta.length>1)a.assign(r.ruta,true)}
+    catch(e){this.report(e)}finally{a.busy=false}
+  }
   update(dt:number,player:Point){
     this.clock+=dt
     for(const a of this.heroes){
-      const next=a.path[a.cursor+1]
-      if(!next||!this.obstacles.has(next.join(',')))a.step(dt*1.7)
+      const next=a.path[a.cursor+1],blocked=this.inWay(a,player)
+      a.waiting=blocked?a.waiting+dt:Math.min(0,a.waiting+dt)
+      if(!blocked&&(!next||!this.obstacles.has(next.join(','))))a.step(dt*1.7)
+      if(a.waiting>.9)void this.detour(a,player)
       if(!a.busy&&this.clock-a.last>=1.5&&(a.done||this.obstructs(a)))void this.routeHero(a)
     }
     for(const a of this.crowd){
@@ -147,7 +169,10 @@ export class Residents {
         const options=this.cache.get(a.path[a.path.length-1].join(','))
         a.assign(options?.length?options[(++a.sequence)%options.length]:[...a.path].reverse())
       }
-      if(Math.hypot(a.pos[0]-player[0],a.pos[1]-player[1])>1.9)a.step(dt*1.2)
+      const blocked=this.inWay(a,player)
+      a.waiting=blocked?a.waiting+dt:Math.min(0,a.waiting+dt)
+      if(!blocked)a.step(dt*1.2)
+      if(a.waiting>.9)void this.detour(a,player)
     }
     if(this.roadReady){
       while(this.patrols.length>this.wanted)this.retire(this.patrols.pop()!)

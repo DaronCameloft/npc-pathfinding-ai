@@ -54,6 +54,19 @@ export class StreetCast {
     agent.fall.heading.copy(agent.root.quaternion)
     agent.hitbox.collider.setEnabled(false)
   }
+  /** Melee: knocks the nearest standing person within reach in front of `dir` (unit, horizontal). */
+  melee(origin: Vector3, dir: Vector3, reach: number) {
+    let best: Agent | undefined, bd = reach + .4
+    for (const agent of this.agents.values()) {
+      if (!agent.person || agent.fall || agent.knocked) continue
+      const p = agent.root.position, dx = p.x - origin.x, dz = p.z - origin.z, d = Math.hypot(dx, dz)
+      if (d > bd || Math.abs(p.y - origin.y + 1) > 1.3 || (dx * dir.x + dz * dir.z) / (d || 1) < .35) continue
+      best = agent; bd = d
+    }
+    if (!best) return false
+    this.strike(best.hitbox.collider.handle, dir)
+    return true
+  }
   /** Car contact with engine-driven pedestrians: fast cars knock them down. Returns hits. */
   runOver(position: Vector3, yaw: number, halfW: number, halfL: number, speed: number) {
     if (speed < 2.5) return 0

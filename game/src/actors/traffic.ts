@@ -94,7 +94,8 @@ export class Traffic {
     const push = (e: Edge, from: string) => { let l = outgoing.get(from); if (!l) outgoing.set(from, l = []); l.push(e) }
     for (const r of roads) {
       const laneW = r.width / Math.max(1, r.lanes)
-      const offset = r.oneWay ? Math.max(0, r.width / 2 - laneW / 2) : Math.min(laneW / 2, r.width / 4)
+      // Two-way lanes keep at least 2.5 m between opposite cars, even on narrow streets.
+      const offset = r.oneWay ? Math.max(0, r.width / 2 - laneW / 2) : Math.max(1.25, Math.min(laneW / 2, r.width / 4))
       for (let i = 1; i < r.points.length; i++) {
         for (const [a, b] of r.oneWay ? [[r.points[i - 1], r.points[i]]] : [[r.points[i - 1], r.points[i]], [r.points[i], r.points[i - 1]]]) {
           const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz)
@@ -256,6 +257,19 @@ export class Traffic {
         if (gap < 22) desired = Math.min(desired, Math.max(0, (gap - 7) * .9))
       }
       ahead.set(Math.sin(lane.yaw), 0, Math.cos(lane.yaw))
+      // Any car in front within the lane's width (other lanes, junctions, parked or wrecked cars, the
+      // player's car) is a leader too: no two bodies ever overlap.
+      for (const other of this.cars) {
+        if (other === car) continue
+        const o = other.model.root.position, dx = o.x - pos.x, dz = o.z - pos.z
+        if (dx * dx + dz * dz > 30 * 30 || Math.abs(o.y - pos.y) > 3) continue
+        const along = dx * ahead.x + dz * ahead.z, across = Math.abs(dx * ahead.z - dz * ahead.x)
+        if (along <= 0 || across > (car.model.spec.w + other.model.spec.w) / 2 + .1) continue
+        // Oncoming cars keep to their own lane: never wait for them (that would deadlock both).
+        if (Math.cos((other.lane?.yaw ?? other.model.root.rotation.y) - lane.yaw) < -.3) continue
+        const gap = along - (car.model.spec.l + other.model.spec.l) / 2
+        desired = Math.min(desired, Math.max(0, (gap - 2.2) * .9))
+      }
       // Yield to people crossing in front (crosswalks and corners).
       for (const p of walkers) {
         const dx = p.x - pos.x, dz = p.z - pos.z, along = dx * ahead.x + dz * ahead.z

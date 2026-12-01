@@ -5,6 +5,7 @@ import { createPhysics, StreetPhysics } from '../physics/street-world'
 import { Debris } from '../physics/debris'
 import { makePerson } from './models'
 import { makeAnimatedPerson } from './people'
+import { makeWeapons } from './weapons'
 import { AgentKind, StreetCast } from './street-cast'
 import { Point, Road, StreetCar, Traffic } from './traffic'
 import type { Collider } from '@dimforge/rapier3d-compat'
@@ -44,7 +45,6 @@ const wreck = { throttle: 0, brake: 0, steer: 0, handbrake: true }
 const gunGeometry = new BoxGeometry(1, 1, 1)
 const barrierBlack = new MeshStandardMaterial({color:0x353b37})
 const barrierOchre = new MeshStandardMaterial({color:0xeaa961})
-const gunMaterial = new MeshStandardMaterial({ color: 0x384a4c, roughness: 0.66 })
 const flashGeometry = new CircleGeometry(0.1, 6)
 const flashMaterial = new MeshBasicMaterial({ color: 0xffda88, side: DoubleSide })
 const markGeometry = new PlaneGeometry(0.105, 0.105)
@@ -103,6 +103,7 @@ export class StreetLife {
   private comboTimeout = 0
   private weapon = 0
   private gun = new Group()
+  private models = makeWeapons()
   private flash = new Mesh(flashGeometry, flashMaterial)
   private marks: Mesh[] = []
   private tracers: { mesh: Mesh; spark: Mesh; life: number }[] = []
@@ -137,14 +138,11 @@ export class StreetLife {
     scene.add(this.avatar.root)
     for (const light of this.headlights) { light.visible = false; scene.add(light, light.target) }
     this.gun.position.set(0.20, 1.29, 0.51)
-    const barrel = new Mesh(gunGeometry, gunMaterial)
-    barrel.scale.set(0.065, 0.09, 0.29)
-    const grip = new Mesh(gunGeometry, gunMaterial)
-    grip.position.set(0, -0.06, -0.055)
-    grip.scale.set(0.057, 0.14, 0.08)
-    this.flash.position.z = 0.19
+    // Modelled pistol, shotgun and submachine gun; the hand holds each by its grip.
+    const grips: [number, number][] = [[0, 0], [.036, .048], [.04, .062], [.045, .016]]
+    this.models.forEach((m, i) => { if (!m) return; m.group.position.set(0, grips[i][0], grips[i][1]); m.group.visible = false; this.gun.add(m.group) })
     this.flash.visible = false
-    this.gun.add(barrel, grip, this.flash)
+    this.gun.add(this.flash)
     this.gun.visible = false
     const hand = 'hand' in this.avatar ? this.avatar.hand : undefined
     if (hand) { this.gun.position.set(-.02, .07, .05); this.gun.rotation.set(0, Math.PI / 2, -Math.PI / 2); this.gun.scale.setScalar(.9); hand.add(this.gun) }
@@ -273,7 +271,9 @@ export class StreetLife {
         this.weapon = Number(e.code.slice(5)) - 1
         this.options.onMessage?.(weapons[this.weapon] + (this.weapon ? ' · clic para disparar, clic derecho para apuntar' : ' · clic para golpear'))
         this.gun.visible = this.weapon > 0
-        this.gun.scale.z = [1, 1, 2, 1.5][this.weapon]
+        this.models.forEach((m, i) => { if (m) m.group.visible = i === this.weapon })
+        const model = this.models[this.weapon]
+        if (model) this.flash.position.set(0, model.group.position.y + .048, model.group.position.z + model.muzzle + .01)
       }
     }, opts)
     window.addEventListener('keyup', e => { this.held.delete(e.code) }, opts)
@@ -283,19 +283,24 @@ export class StreetLife {
       if (!this.active) return
       this.sound.unlock()
       // First click captures the mouse (mouse-look); Esc releases it and opens the menu.
-      if (document.pointerLockElement !== this.canvas && e.button === 0 && e.pointerType === 'mouse') {
-        void this.canvas.requestPointerLock?.()?.catch?.(() => {})
-        return
-      }
-      this.canvas.setPointerCapture(e.pointerId)
+      const locked = document.pointerLockElement === this.canvas
+      if (!locked && e.button === 0 && e.pointerType === 'mouse') void this.canvas.requestPointerLock?.()?.catch?.(() => {})
+      // setPointerCapture throws while the pointer is locked (that used to abort every attack).
+      if (!locked) try { this.canvas.setPointerCapture(e.pointerId) } catch { /* not capturable */ }
       this.pointerX = e.clientX; this.pointerY = e.clientY
       this.dragging = true; this.dragged = 0
-      if (e.button === 2) this.guarding = true
-      if (e.button === 0 && this.weapon === 3) this.firing = true
-      else if (e.button === 0 && document.pointerLockElement === this.canvas) this.attack()
+      this.press(e.button, locked)
     }, opts)
     this.canvas.addEventListener('pointermove', e => {
-      if (!this.active || (!this.dragging && document.pointerLockElement !== this.canvas)) return
+      if (!this.active) return
+      // A second button pressed while one is held arrives as a "chorded" pointermove, not pointerdown
+      // (hold right to aim, click left to shoot).
+      if (e.button === 0 || e.button === 2) {
+        if (e.buttons & (e.button === 0 ? 1 : 2)) this.press(e.button, document.pointerLockElement === this.canvas)
+        else if (e.button === 2) this.guarding = false
+        else this.firing = false
+      }
+      if (!this.dragging && document.pointerLockElement !== this.canvas) return
       const locked = document.pointerLockElement === this.canvas
       const dx = locked ? e.movementX : e.clientX - this.pointerX, dy = locked ? e.movementY : e.clientY - this.pointerY
       this.pointerX = e.clientX; this.pointerY = e.clientY
@@ -317,6 +322,12 @@ export class StreetLife {
       e.preventDefault()
       this.zoom = Math.max(2.2, Math.min(9, this.zoom + e.deltaY * 0.008))
     }, { ...opts, passive: false })
+  }
+  /** Mouse button pressed: right aims or guards, left attacks (held for the submachine gun). */
+  private press(button: number, locked: boolean) {
+    if (button === 2) this.guarding = true
+    if (button === 0 && this.weapon === 3) this.firing = true
+    else if (button === 0 && locked) this.attack()
   }
   private enterOrLeave() {
     if (this.boarding) return
@@ -385,6 +396,7 @@ export class StreetLife {
     if (shot) {
       this.options.onCrime?.(1)
       this.avatar.root.rotation.y = this.yaw + Math.PI
+      this.avatar.root.updateMatrixWorld(true)
       this.flash.visible = true
       this.camera.getWorldDirection(view)
       const sight = this.physics.ray(this.camera.position, view, 90)
@@ -403,13 +415,14 @@ export class StreetLife {
       }
       this.pitch = Math.min(1, this.pitch + 0.014 * this.weapon)
     } else {
-      view.set(0, 0, 1).applyQuaternion(this.avatar.root.quaternion)
+      // Punches go where the camera looks: the body turns that way and the nearest person in front is hit.
+      view.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
+      this.avatar.root.rotation.y = Math.atan2(view.x, view.z)
       origin.copy(this.position); origin.y += 1.06
-      const reach = this.combo === 2 ? 2.15 : 1.75
+      const reach = this.combo === 2 ? 2.3 : 1.95
+      if (this.cast.melee(origin, view, reach) || this.options.onMelee?.(origin, view, reach)) { this.options.onCrime?.(1); this.sound.impact(this.avatar.root, false); return }
       const hit = this.physics.ray(origin, view, reach)
-      if (hit?.collider.isSensor()) { this.cast.strike(hit.collider.handle, view); this.options.onCrime?.(1) }
-      else if (hit && this.debris.strike(hit.collider.handle, view, this.combo === 2 ? 60 : 35)) this.sound.impact(this.avatar.root, false)
-      else if (this.options.onMelee?.(origin, view, reach)) { this.options.onCrime?.(1); this.sound.impact(this.avatar.root, false) }
+      if (hit && this.debris.strike(hit.collider.handle, view, this.combo === 2 ? 60 : 35)) this.sound.impact(this.avatar.root, false)
     }
   }
   /** Draws a tracer from the muzzle to where the bullet stopped, with a spark there. */
