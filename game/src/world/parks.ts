@@ -70,7 +70,7 @@ class Strips {
  * positions (facing the path), globe lamps along the paths, green bins, low iron railings and
  * flower beds at the lawn edges.
  */
-export function buildParks(index: CityIndex, groundY: (x: number, z: number) => number) {
+export function buildParks(index: CityIndex, groundY: (x: number, z: number) => number, keep: (p: readonly number[]) => boolean = () => true) {
   const group = new Group(), shapes = new StreetShapes()
   const plain = new MeshStandardMaterial({ color: '#ffffff', roughness: .8 })
   const iron = new MeshStandardMaterial({ color: '#141615', roughness: .45, metalness: .6 })
@@ -91,6 +91,7 @@ export function buildParks(index: CityIndex, groundY: (x: number, z: number) => 
     registerBreakable('bin', x, y, z, 0, .9, [shapes.put(box, plain, x, y + .42, z, .46, .84, .46, '#5c7f2c'), shapes.put(box, plain, x, y + .86, z, .5, .06, .5, '#3f5a1d')])
   }
   function lamp(x: number, z: number) {
+    if (!keep([x, z])) return
     const y = groundY(x, z)
     lamps.push([x, z])
     registerBreakable('globe', x, y, z, 0, 3.9, [shapes.put(pole, iron, x, y + .25, z, .14, .5, .14, '#ffffff'),
@@ -108,7 +109,7 @@ export function buildParks(index: CityIndex, groundY: (x: number, z: number) => 
       if (len < 1) continue
       const ux = dx / len, uz = dz / len
       const mid: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
-      if (!inPark(mid)) { travelled += len; continue }
+      if (!inPark(mid) || !keep(a) || !keep(b) || !keep(mid)) { travelled += len; continue }
       const P = (t: number, side: number, h: number) => { const x = a[0] + ux * t + uz * side, z = a[1] + uz * t - ux * side; return [x, groundY(x, z) + h, z] }
       // Globe lamps every ~17 m, alternating sides.
       while (nextLamp < travelled + len) {

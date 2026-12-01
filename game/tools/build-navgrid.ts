@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { celdaAMundo, GRID, mundoACelda, POI, type Point } from '../src/world/geography.ts'
 import { readCity, navDir, nearestDistance, pointInRing, cliffAt } from './city-data.ts'
+import { cliffEdge } from '../src/world/edge.ts'
+import { LarcomarPlan } from '../src/world/larcomar-plan.ts'
 
 const city=await readCity()
 const size=GRID.width*GRID.height
@@ -45,6 +47,12 @@ for(let c=0;c<GRID.width;c++){
   for(let r=Math.max(0,row);r<GRID.height;r++) { walk[r*GRID.width+c]=solid; drive[r*GRID.width+c]=solid }
 }
 
+// Larcomar is a multi-level mall: its terraces are not part of the flat grids (the park around it is).
+if(city.malecon.larcomar.length){
+  const plan=new LarcomarPlan(cliffEdge(city.cliffs,city.coast,POI.malecon))
+  const [x0,z0,x1,z1]=plan.box
+  visit([[x0,z0],[x1,z1]],0,p=>plan.inOwned(...p),i=>{walk[i]=solid;drive[i]=solid})
+}
 await mkdir(navDir,{recursive:true})
 for (const [name,grid] of [['peatonal',walk],['vial',drive]] as const) {
   const lines=['type octile','height '+GRID.height,'width '+GRID.width,'map']

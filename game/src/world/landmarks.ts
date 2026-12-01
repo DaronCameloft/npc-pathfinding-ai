@@ -26,7 +26,7 @@ function plaque(parent:Group,words:string,base:string,color:string,x:number,y:nu
   m.position.set(x,y,z);m.rotation.y=yaw;parent.add(m)
 }
 
-export function buildLandmarks(index:CityIndex, edge:(x:number)=>number) {
+export function buildLandmarks(index:CityIndex, edge:(x:number)=>number, skip?:[number,number]) {
   const group=new Group(), shapes=new StreetShapes(), catGroups:Group[]=[]
   const B=(x:number,y:number,z:number,w:number,h:number,d:number,c:string,yaw=0)=>shapes.put(box,plain,x,y,z,w,h,d,c,yaw)
   const C=(x:number,y:number,z:number,r:number,h:number,c:string)=>shapes.put(cylinder,plain,x,y,z,r,h,r,c)
@@ -90,6 +90,8 @@ export function buildLandmarks(index:CityIndex, edge:(x:number)=>number) {
   C(ox,.16,oz,7.4,.32,stone);C(ox,.34,oz,6.9,.25,'#76915a')
   C(ox,1.6,oz,.74,2.8,cream);S(ox,3.3,oz,1.07,1.07,1.07,bronze)
   for(let x=-1140;x<600;x+=8) {
+    // Larcomar has its own glass balustrades along its terraces.
+    if(skip && x+8>skip[0] && x<skip[1]) continue
     const z=edge(x),next=edge(x+8),length=Math.hypot(8,next-z),yaw=-Math.atan2(next-z,8)
     B(x,.7,z-1,.14,1.4,.14,ink)
     for(const y of [.52,1.22])B(x+4,y,(z+next)/2-1,length,.09,.09,bronze,yaw)

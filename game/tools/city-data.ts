@@ -18,8 +18,11 @@ export interface City {
   parkTrees: Point[]; benches: [number, number, number][]; bins: Point[]
   /** Storefront signs of named OSM businesses: [x, z, yaw (outward), width, height, name, category]. */
   signs: [number, number, number, number, number, string, string][]
-  /** Malecón landmarks from OSM: Larcomar outline (+ its businesses), La Rosa Náutica, its pier and the rock jetty. */
-  malecon: { larcomar: Point[]; larcomarShops: [string, string][]; rosa: Point[]; pier: Point[]; jetties: Point[][] }
+  /**
+   * Malecón landmarks from OSM: Larcomar outline, its businesses [x, z, OSM level, name, category] and
+   * the three glass ventilation chimneys of Parque Salazar; La Rosa Náutica, its pier and the rock jetty.
+   */
+  malecon: { larcomar: Point[]; larcomarShops: [number, number, number, string, string][]; chimneys: Point[][]; rosa: Point[]; pier: Point[]; jetties: Point[][] }
   beaches: Point[][]; pitches: Point[][]
 }
 
@@ -146,14 +149,16 @@ function kindOf(tags:Record<string,string>, floors:number) {
 export async function readCity():Promise<City> {
   const snapshot = JSON.parse(await readFile(new URL('../data/miraflores.osm.json',import.meta.url),'utf8')) as { elements: Element[] }
   const ghsl = JSON.parse(await readFile(new URL('../data/ghsl-heights.json',import.meta.url),'utf8').catch(()=>'{}')) as Record<string,number>
-  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[], parkTrees:[], benches:[], bins:[], signs:[], malecon: { larcomar: [], larcomarShops: [], rosa: [], pier: [], jetties: [] } }
+  const city: City = { roads:[], buildings:[], parks:[], cliffs:[], coast:[], trees:[], palms:[], furniture:[], lamps:[], signals:[], crossings:[], beaches:[], pitches:[], parkTrees:[], benches:[], bins:[], signs:[], malecon: { larcomar: [], larcomarShops: [], chimneys: [], rosa: [], pier: [], jetties: [] } }
+  // Floor levels of the businesses inside Larcomar (the city snapshot keeps no `level` tag).
+  const levels = (JSON.parse(await readFile(new URL('../data/larcomar-levels.json', import.meta.url), 'utf8').catch(() => '{}')).levels ?? {}) as Record<string, string>
   const included = new Set<number>()
   for(const el of snapshot.elements) if(el.type==='relation' && el.tags?.building) {
     for(const m of el.members||[]) if(m.role==='outer') included.add(m.ref)
   }
   const vehicle = new Set(['motorway','motorway_link','trunk','trunk_link','primary','primary_link','secondary','secondary_link','tertiary','tertiary_link','residential','unclassified','service','living_street','road'])
   const shopNodes: Point[] = []
-  const named: { p: Point; name: string; cat: string }[] = []
+  const named: { p: Point; name: string; cat: string; level?: number }[] = []
   const pending: { el: Element, ring: Point[], holes: Point[][] }[] = []
   for (const el of snapshot.elements) {
     const t = el.tags||{}
@@ -168,7 +173,8 @@ export async function readCity():Promise<City> {
       if(t.amenity==='waste_basket') city.bins.push(p)
       if(t.shop || ['restaurant','cafe','bar','fast_food','bank','pharmacy','ice_cream','pub'].includes(t.amenity)) shopNodes.push(p)
       const cat = t.shop ? 'shop:' + t.shop : t.amenity ? 'amenity:' + t.amenity : t.tourism ? 'tourism:' + t.tourism : ''
-      if (t.name && cat && !/^amenity:(bench|waste_basket|parking|parking_entrance|bicycle_parking|vending_machine|atm|toilets|fountain|drinking_water|post_box|telephone)$/.test(cat)) named.push({ p, name: t.name, cat })
+      const level = parseFloat(levels['n' + el.id] ?? '')
+      if (t.name && cat && !/^amenity:(bench|waste_basket|parking|parking_entrance|bicycle_parking|vending_machine|atm|toilets|fountain|drinking_water|post_box|telephone)$/.test(cat)) named.push({ p, name: t.name, cat, level: Number.isFinite(level) ? level : undefined })
       continue
     }
     const line = coordinates(el.geometry)
@@ -207,6 +213,8 @@ export async function readCity():Promise<City> {
       if(pitch && !t.building) city.pitches.push(ring)
       if(!t.building) continue
       if(t.layer && Number(t.layer) < 0) continue
+      // Larcomar's glass chimneys are modelled apart (src/world/larcomar.ts).
+      if(t.man_made === 'chimney') { city.malecon.chimneys.push(ring); continue }
       // Dedicated architectural models occupy these OSM footprints in the game.
       if([POI.iglesia,POI.huaca,POI.centro].some(p=>pointInRing(p,ring))) continue
       pending.push({ el, ring, holes: inner.filter(h=>pointInRing(h[0],ring)) })
@@ -224,6 +232,8 @@ export async function readCity():Promise<City> {
   for(const { el, ring, holes } of pending){
     const t = el.tags ?? {}
     const footprint = area(ring), c = centroid(ring)
+    // Larcomar (shops, terraces, the drum, the blocks) is one dedicated model.
+    if (city.malecon.larcomar.length && pointInRing(c, city.malecon.larcomar)) continue
     // Below the cliff (Costa Verde) the game ground is 72 m lower; those few kiosks are left out.
     if (c[1] > cliffAt(c[0], city.cliffs) + 12) continue
     const avenue = avenues.distance(c, 60), cliff = cliffs.distance(c, 260)
@@ -262,7 +272,7 @@ export async function readCity():Promise<City> {
   }
   // Businesses inside Larcomar go on its own facades, not on nearby buildings.
   const lm = city.malecon.larcomar
-  if (lm.length) for (const n of named) if (pointInRing(n.p, lm)) city.malecon.larcomarShops.push([n.name.slice(0, 30), n.cat])  // --- Real storefront signs: each named business goes on the nearest facade edge ------------
+  if (lm.length) for (const n of named) if (pointInRing(n.p, lm)) city.malecon.larcomarShops.push([Math.round(n.p[0] * 10) / 10, Math.round(n.p[1] * 10) / 10, n.level ?? -1, n.name.slice(0, 30), n.cat])  // --- Real storefront signs: each named business goes on the nearest facade edge ------------
   const edges = new Segments(20), edgeInfo = new Map<string, { b: Building; a: Point; c: Point }>()
   for (const b of city.buildings) for (let i = 0; i < b.ring.length; i++) {
     const a = b.ring[i], c2 = b.ring[(i + 1) % b.ring.length]

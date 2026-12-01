@@ -49,7 +49,7 @@ function bumpMaterial() {
 }
 /** Manhole covers ("buzones"): ribbed cast iron. */
 function manholeMaterial() {
-  const m = new MeshStandardNodeMaterial({ polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 })
+  const m = new MeshStandardNodeMaterial({ polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -7 })
   const d: N = length(uv().sub(.5)).mul(2)
   const ribs = step(.5, fract(uv().x.mul(9).add(uv().y.mul(9))))
   m.colorNode = vec4(vec3(.12, .12, .12).mul(ribs.mul(.25).add(.8)).mul(step(d, .92).mul(.3).add(.7)), 1)
@@ -166,7 +166,7 @@ export function buildStreetProps(index: CityIndex, groundY: (x: number, z: numbe
       }
       while (nextCover < travelled + len) {
         const t = nextCover - travelled
-        if (inner(t) && hashed(nextCover + i) < .5) { const [x, z] = P(t, (hashed(nextCover) - .5) * half), y = groundY(x, z); covers.put(disc, coverMat, x, y + .022, z, .8, .8, 1, '#ffffff', 0, 0, -Math.PI / 2) }
+        if (inner(t) && hashed(nextCover + i) < .5) { const [x, z] = P(t, (hashed(nextCover) - .5) * half), y = groundY(x, z); covers.put(disc, coverMat, x, y + .041, z, .8, .8, 1, '#ffffff', 0, 0, -Math.PI / 2) }
         nextCover += 38
       }
       if (!avenue) while (nextBin < travelled + len) {

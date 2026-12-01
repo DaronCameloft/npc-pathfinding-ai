@@ -1,8 +1,10 @@
 import earcut from 'earcut'
-import { BoxGeometry, CylinderGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PlaneGeometry, BufferGeometry, DoubleSide } from 'three/webgpu'
+import { BoxGeometry, CylinderGeometry, DataTexture, Float32BufferAttribute, Group, LinearFilter, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PlaneGeometry, BufferGeometry, DoubleSide, type Material } from 'three/webgpu'
+import { float, positionWorld, step, texture, vec2 } from 'three/tsl'
 import { StreetShapes, Surface } from './geometry'
 import { registerBreakable } from '../physics/debris'
-import { larcomarCut } from './malecon'
+import { LarcomarPlan, LEVEL_Y, ownedRaster } from './larcomar-plan'
+import { cliffEdge } from './edge'
 import { POI, type Point } from './geography'
 import type { CityIndex, Street } from './city-index'
 import {
@@ -12,7 +14,16 @@ import {
 
 import { CLIFF_DROP, CLIFF_RUN } from './cliff'
 export { CLIFF_DROP, CLIFF_RUN }
-const ROAD_Y = .015, WALK_Y = .085, CURB_Y = .11, PAINT_Y = .03
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+/**
+ * Every flat layer has its own height and depth bias, so overlapping pieces never fight for the same
+ * depth (z-fighting): asphalt < yellow paint < white paint, and verge < sidewalk < footway finishes
+ * (concrete < pavers < promenade < bike lane) < kerb. Heights alone separate them near the camera;
+ * the biases keep the order far away, where depth precision is coarser than the gaps.
+ */
+export const ROAD_Y = .015, YELLOW_Y = .028, PAINT_Y = .034, VERGE_Y = .079, WALK_Y = .086, CURB_Y = .118
+export const FOOT_Y = { walk: .092, paver: .098, promenade: .104, bike: .11 } as const
 
 const key = (p: Point) => p[0].toFixed(1) + ',' + p[1].toFixed(1)
 const smooth = (t: number) => t * t * (3 - 2 * t)
@@ -21,32 +32,24 @@ function noise1(x: number) { const i = Math.floor(x), f = x - i, h = (n: number)
 export function buildTerrain(index: CityIndex) {
   const group = new Group()
   const asphalt = new MeshStandardNodeMaterial({ color: '#767b80', side: DoubleSide, roughness: .88, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
-  const materials = {
-    road: asphalt, walk: sidewalkMaterial(), paver: paverMaterial(), promenade: promenadeMaterial(), bike: cyclewayMaterial(),
-    curb: curbMaterial(), white: paintMaterial(false), yellow: paintMaterial(true),
-    turf: turfMaterial(), ground: groundMaterial(), cliff: cliffMaterial(), beach: beachMaterial(), sea: seaMaterial(),
+  const factories = {
+    walk: sidewalkMaterial, paver: paverMaterial, promenade: promenadeMaterial, bike: cyclewayMaterial,
+    curb: curbMaterial, white: () => paintMaterial(false), yellow: () => paintMaterial(true),
+    turf: turfMaterial, ground: groundMaterial, cliff: cliffMaterial, beach: beachMaterial, sea: seaMaterial,
   }
+  const materials = { road: asphalt, ...Object.fromEntries(Object.entries(factories).map(([k, f]) => [k, f()])) } as { road: MeshStandardNodeMaterial } & { [K in keyof typeof factories]: MeshStandardNodeMaterial }
   type Layer = keyof typeof materials
-  const sections = new Map<string, { layer: Layer, shape: Surface }>()
+  const sections = new Map<string, { layer: Layer, shape: Surface, tile: [number, number] }>()
   function layer(name: Layer, x: number, z: number) {
-    const id = [name, Math.floor(x / 420), Math.floor(z / 420)].join('/')
+    const tile: [number, number] = [Math.floor(x / 420), Math.floor(z / 420)]
+    const id = [name, ...tile].join('/')
     let entry = sections.get(id)
-    if (!entry) { entry = { layer: name, shape: new Surface() }; sections.set(id, entry) }
+    if (!entry) { entry = { layer: name, shape: new Surface(), tile }; sections.set(id, entry) }
     return entry.shape
   }
 
   // --- Cliff line, coast and ground height -------------------------------------------------
-  const coastal = index.cliffs.some(p => p.length > 1) ? index.cliffs : index.coast
-  function along(lines: Point[][], x: number, fallback: number) {
-    let nearest = Infinity, answer = fallback
-    for (const line of lines) for (let i = 1; i < line.length; i++) {
-      const [ax, az] = line[i - 1], [bx, bz] = line[i]
-      const t = Math.max(0, Math.min(1, (x - ax) / (bx - ax || .0001))), dist = Math.abs(x - ax - t * (bx - ax))
-      if (dist < nearest) { nearest = dist; answer = az + t * (bz - az) + (x - ax - t * (bx - ax)) * .67 }
-    }
-    return answer
-  }
-  const edge = (x: number) => along(coastal, x, POI.malecon[1] + (x - POI.malecon[0]) * .67)
+  const edge = cliffEdge(index.cliffs, index.coast, POI.malecon)
   /** Shore line: the landward-most coastline crossing at x (jetty loops are modelled apart). */
   function shoreAt(x: number) {
     let z = Infinity
@@ -59,13 +62,22 @@ export function buildTerrain(index: CityIndex) {
   }
   const coast = (x: number) => { const e = edge(x), s = shoreAt(x); return Math.max(e + CLIFF_RUN + 90, Number.isFinite(s) ? s : e + 300) }
   function profile(t: number) { return t < .86 ? .93 * Math.pow(t / .86, 1.12) : .93 + .07 * smooth((t - .86) / .14) }
-  const lm = index.malecon?.larcomar, larcomarX: [number, number] | undefined = lm && lm.length ? [Math.min(...lm.map(p => p[0])), Math.max(...lm.map(p => p[0]))] : undefined
+  // Larcomar: the cliff top follows the mall's seaward face, which stands on a steep cut 14.5 m down.
+  const larcomar = index.malecon?.larcomar?.length ? new LarcomarPlan(edge) : undefined
+  const top = (x: number) => larcomar ? larcomar.top(x) : edge(x)
+  function cliffY(x: number, d: number, natural: number) {
+    const w = larcomar?.cutWeight(x) ?? 0
+    if (!w) return natural
+    // The rock stays up to the mall's lowest face (the blocks and the south-east terrace stand further
+    // out), then falls steeply.
+    const cut = Math.max(-CLIFF_DROP, LEVEL_Y[3] - .5 - 1.6 * Math.max(0, d - larcomar!.faceOut(x)))
+    return natural + (Math.min(natural, cut) - natural) * w
+  }
   function groundY(x: number, z: number) {
-    const d = z - edge(x)
+    const d = z - top(x)
     if (d <= 0) return 0
     if (d >= CLIFF_RUN) return -CLIFF_DROP
-    const natural = -CLIFF_DROP * profile(d / CLIFF_RUN), cut = larcomarCut(larcomarX, x, d)
-    return cut === undefined ? natural : Math.min(natural, cut)
+    return cliffY(x, d, -CLIFF_DROP * profile(d / CLIFF_RUN))
   }
   const P = (x: number, z: number, lift: number) => [x, groundY(x, z) + lift, z]
 
@@ -121,8 +133,9 @@ export function buildTerrain(index: CityIndex) {
     }
   }
   /** Glow pool for lamps placed elsewhere (park lanterns). */
-  function pool(x: number, z: number, size = 11) { lamps.push([x, z]); pools.put(poolGeo, poolMat, x, groundY(x, z) + .12, z, size, size, 1, '#ffffff', 0, 0, -Math.PI / 2) }
+  function pool(x: number, z: number, size = 11) { if (larcomar?.inOwned(x, z)) return; lamps.push([x, z]); pools.put(poolGeo, poolMat, x, groundY(x, z) + .12, z, size, size, 1, '#ffffff', 0, 0, -Math.PI / 2) }
   function lamp(x: number, z: number, yaw: number, tall: boolean) {
+    if (larcomar?.inOwned(x, z)) return undefined
     const y = groundY(x, z), h = tall ? 9 : 7.2, arm = tall ? 2.2 : 1.6
     lamps.push([x, z])
     const hPole = furniture.put(pole, metal, x, y + h / 2, z, .11, h, .11, '#5d6266')
@@ -184,11 +197,37 @@ export function buildTerrain(index: CityIndex) {
     }
     return false
   }
-  function finish(road: Street, at: Point): Layer {
+  function finish(road: Street, at: Point): keyof typeof FOOT_Y {
     if (road.kind === 'cycleway') return 'bike'
     const park = inPark(at)
     if ((park || road.kind === 'pedestrian') && edge(at[0]) - at[1] < 160) return 'promenade'
     return park || road.kind === 'pedestrian' ? 'paver' : 'walk'
+  }
+
+  // Walkable surface heights (asphalt, kerb, sidewalk, footway) in 16 m buckets: feet stand on top of
+  // the slabs instead of sinking into them.
+  type Band = { ax: number; az: number; ux: number; uz: number; len: number; half: number; drive: boolean; w0: number; w1: number; side: number; top: number }
+  const bands = new Map<string, Band[]>()
+  function band(b: Band) {
+    const r = b.half + b.side + 1, xs = [b.ax, b.ax + b.ux * b.len], zs = [b.az, b.az + b.uz * b.len]
+    for (let i = Math.floor((Math.min(...xs) - r) / 16); i <= Math.floor((Math.max(...xs) + r) / 16); i++)
+      for (let j = Math.floor((Math.min(...zs) - r) / 16); j <= Math.floor((Math.max(...zs) + r) / 16); j++) {
+        const k = i + ',' + j; let l = bands.get(k); if (!l) bands.set(k, l = []); l.push(b)
+      }
+  }
+  /** Height of the paved surface above the terrain at (x, z): asphalt, kerb, sidewalk or footway. */
+  function surfaceY(x: number, z: number) {
+    let top = 0, road = false
+    for (const b of bands.get(Math.floor(x / 16) + ',' + Math.floor(z / 16)) ?? []) {
+      const dx = x - b.ax, dz = z - b.az, t = dx * b.ux + dz * b.uz
+      if (t < -b.half || t > b.len + b.half) continue
+      const d = Math.abs(dx * b.uz - dz * b.ux)
+      if (b.drive) {
+        if (d < b.half && t > -.15 && t < b.len + .15) road = true
+        else if (t >= b.w0 && t <= b.w1 && d < b.half + b.side) top = Math.max(top, d < b.half + .22 ? CURB_Y : WALK_Y)
+      } else if (d < b.half && t >= 0 && t <= b.len) top = Math.max(top, b.top)
+    }
+    return road ? ROAD_Y : top
   }
 
   for (const road of index.roads) {
@@ -201,12 +240,13 @@ export function buildTerrain(index: CityIndex) {
       const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz)
       if (len < .08) continue
       const ux = dx / len, uz = dz / len
+      if (!road.drive) band({ ax: a[0], az: a[1], ux, uz, len, half, drive: false, w0: 0, w1: len, side: 0, top: road.kind === 'cycleway' ? FOOT_Y.bike : FOOT_Y.paver })
       if (!road.drive) {
         // Split long footway segments so only the part over the asphalt is dropped.
         const n = Math.max(1, Math.ceil(len / 3))
         for (let k = 0; k < n; k++) {
           const t0 = len * k / n, t1 = len * (k + 1) / n, m: Point = [a[0] + ux * (t0 + t1) / 2, a[1] + uz * (t0 + t1) / 2]
-          if (!onCarriageway(m)) strip(finish(road, m), a, ux, uz, t0 - (k ? 0 : .2), t1 + (k === n - 1 ? .2 : 0), -half, half, WALK_Y + .01)
+          if (!onCarriageway(m)) { const f = finish(road, m); strip(f, a, ux, uz, t0 - (k ? 0 : .2), t1 + (k === n - 1 ? .2 : 0), -half, half, FOOT_Y[f]) }
         }
         travelled += len; continue
       }
@@ -214,11 +254,12 @@ export function buildTerrain(index: CityIndex) {
       if (i > 1 && !junction(a)) disc('road', a, half, ROAD_Y)
       const ta = junction(a) ? radius(a) : 0, tb = junction(b) ? radius(b) : 0
       const w0 = ta, w1 = len - tb
+      band({ ax: a[0], az: a[1], ux, uz, len, half, drive: true, w0, w1, side: road.sidewalk, top: WALK_Y })
       for (const s of [-1, 1]) {
         strip('curb', a, ux, uz, w0, w1, s * half, s * (half + .22), CURB_Y)
         face(a, ux, uz, w0, w1, s * half)
         if (verge) {
-          strip('turf', a, ux, uz, w0, w1, s * (half + .22), s * (half + .22 + verge), WALK_Y)
+          strip('turf', a, ux, uz, w0, w1, s * (half + .22), s * (half + .22 + verge), VERGE_Y)
           const off = s * (half + .22 + verge / 2)
           for (let t = w0 + 7 - ((travelled + w0) % 15); t < w1 - 3; t += 15) if (t > w0 + 2 && hashed(t * 7 + travelled + s) < .62) verges.push([a[0] + ux * t + uz * off, a[1] + uz * t - ux * off])
         }
@@ -232,7 +273,7 @@ export function buildTerrain(index: CityIndex) {
           for (let t = p0 - ((travelled + p0) % 8); t < p1; t += 8) strip('white', a, ux, uz, Math.max(p0, t), Math.min(p1, t + 3), offset - .06, offset + .06, PAINT_Y)
         }
         if (!road.oneWay) {
-          strip('yellow', a, ux, uz, p0, p1, -.2, -.08, PAINT_Y); strip('yellow', a, ux, uz, p0, p1, .08, .2, PAINT_Y)
+          strip('yellow', a, ux, uz, p0, p1, -.2, -.08, YELLOW_Y); strip('yellow', a, ux, uz, p0, p1, .08, .2, YELLOW_Y)
           for (let j = 1; j < road.lanes / 2; j++) { dashes(j * laneW); dashes(-j * laneW) }
         } else for (let j = 1; j < road.lanes; j++) dashes(-half + j * laneW)
       }
@@ -264,6 +305,7 @@ export function buildTerrain(index: CityIndex) {
             for (const s of both ? [-1, 1] : [side]) {
               const off = s * (half + .55)
               const top = lamp(a[0] + ux * t + uz * off, a[1] + uz * t - ux * off, Math.atan2(-uz * s, ux * s), road.width >= 9)
+              if (!top) continue
               // Overhead cables between poles on residential streets, a Lima signature.
               const prev = lastPole[s]
               if (road.width < 9 && prev && Math.hypot(prev[0] - top[0], prev[2] - top[2]) < 75) cable(prev, top)
@@ -302,23 +344,34 @@ export function buildTerrain(index: CityIndex) {
   // --- Plateau ground, cliff face, Costa Verde and the Pacific ---------------------------------
   const ground = layer('ground', 0, 0)
   for (let x = -2300; x < 2100; x += 20) {
-    const z = edge(x), n = edge(x + 20)
+    const z = top(x), n = top(x + 20)
     ground.quad([x, -.02, -2500], [x, -.02, z], [x + 20, -.02, n], [x + 20, -.02, -2500])
   }
   const cliff = new Surface(), sea = new SeaStrip()
   const rows = 9
   for (let x = -2300; x < 2100; x += 6) {
     const col = (xx: number) => {
-      const e = edge(xx), c = coast(xx), out: number[][] = []
-      for (let r = 0; r <= rows; r++) {
-        const t = r / rows, jitter = r === 0 || r === rows ? 0 : (noise1(xx * .09 + r * 7.3) - .5) * 7 * Math.sin(t * Math.PI)
-        const y = -CLIFF_DROP * profile(t) + (noise1(xx * .05 + r) - .5) * 2.4 * Math.sin(t * Math.PI), cut = larcomarCut(larcomarX, xx, t * CLIFF_RUN + jitter)
-        out.push([xx, cut === undefined ? y : Math.min(y, cut), e + t * CLIFF_RUN + jitter])
-      }
+      const e = top(xx), c = coast(xx), out: number[][] = [], fine = (larcomar?.cutWeight(xx) ?? 0) > 0
+      // Under Larcomar the first rows are denser so the steep cut keeps its shape.
+      const ts = fine ? [0, .02, .06, .11, .17, .24, .32, .42, .55, .7, .85, 1] : Array.from({ length: rows + 1 }, (_, r) => r / rows)
+      ts.forEach((t, r) => {
+        const inner = r > 0 && r < ts.length - 1, jitter = inner ? (noise1(xx * .09 + r * 7.3) - .5) * (fine ? 3 : 7) * Math.sin(t * Math.PI) : 0
+        const y = -CLIFF_DROP * profile(t) + (noise1(xx * .05 + r) - .5) * 2.4 * Math.sin(t * Math.PI)
+        out.push([xx, cliffY(xx, t * CLIFF_RUN + jitter, y), e + t * CLIFF_RUN + jitter])
+      })
       return { out, e, c }
     }
     const A = col(x), B = col(x + 6)
-    for (let r = 0; r < rows; r++) cliff.quad(A.out[r], A.out[r + 1], B.out[r + 1], B.out[r])
+    if (A.out.length === B.out.length) for (let r = 0; r < A.out.length - 1; r++) cliff.quad(A.out[r], A.out[r + 1], B.out[r + 1], B.out[r])
+    else {
+      // Where the row count changes, stitch both columns through their shared top and bottom rows.
+      const a = A.out, b = B.out, n = Math.max(a.length, b.length)
+      for (let r = 0; r < n - 1; r++) {
+        const i0 = Math.min(a.length - 1, Math.floor(r * (a.length - 1) / (n - 1))), i1 = Math.min(a.length - 1, Math.floor((r + 1) * (a.length - 1) / (n - 1)))
+        const j0 = Math.min(b.length - 1, Math.floor(r * (b.length - 1) / (n - 1))), j1 = Math.min(b.length - 1, Math.floor((r + 1) * (b.length - 1) / (n - 1)))
+        cliff.quad(a[i0], a[i1], b[j1], b[j0])
+      }
+    }
     const y = -CLIFF_DROP
     layer('ground', x, A.e + 200).quad([x, y - .02, A.e + CLIFF_RUN], [x, y - .02, A.c - 46], [x + 6, y - .02, B.c - 46], [x + 6, y - .02, B.e + CLIFF_RUN])
     layer('beach', x, A.c).quad([x, y + .02, A.c - 46], [x, y - .25, A.c + 6], [x + 6, y - .25, B.c + 6], [x + 6, y + .02, B.c - 46])
@@ -326,11 +379,30 @@ export function buildTerrain(index: CityIndex) {
   }
   group.add(cliff.mesh(materials.cliff))
   const seaMesh = sea.mesh(materials.sea); seaMesh.receiveShadow = false; group.add(seaMesh)
-  for (const e of sections.values()) group.add(e.shape.mesh(materials[e.layer]))
+  // Inside Larcomar's footprint the mall draws its own floors: the generic layers of those tiles are
+  // cut out by a coverage mask (alpha test), so nothing is drawn twice at the same height.
+  const masked = new Map<Layer, Material>()
+  function maskedMaterial(name: Layer): Material {
+    if (!larcomar || ['road', 'sea', 'beach', 'cliff'].includes(name)) return materials[name]
+    let m = masked.get(name)
+    if (!m) {
+      const raster = ownedRaster(larcomar), tex = new DataTexture(raster.data, raster.w, raster.h)
+      tex.magFilter = tex.minFilter = LinearFilter; tex.needsUpdate = true
+      const fresh = ({ road: () => asphalt, ...factories } as Record<Layer, () => MeshStandardNodeMaterial>)[name]() as N
+      const uv = positionWorld.xz.sub(vec2(raster.x0, raster.z0)).div(vec2(...raster.size)) as N
+      const inBox = step(0, uv.x).mul(step(uv.x, 1)).mul(step(0, uv.y)).mul(step(uv.y, 1))
+      fresh.opacityNode = float(1).sub((texture(tex, uv) as N).r.mul(inBox)); fresh.alphaTest = .5
+      masked.set(name, m = fresh as Material)
+    }
+    return m!
+  }
+  const [lx0, lz0, lx1, lz1] = larcomar?.box ?? [0, 0, -1, -1]
+  const overlaps = ([i, j]: [number, number]) => larcomar && i * 420 <= lx1 && (i + 1) * 420 >= lx0 && j * 420 <= lz1 && (j + 1) * 420 >= lz0
+  for (const e of sections.values()) group.add(e.shape.mesh(overlaps(e.tile) || e.layer === 'ground' ? maskedMaterial(e.layer) : materials[e.layer]))
   furniture.finish(group)
 
   return {
-    group, asphalt, edge, coast, groundY, lamps, verges, parking,
+    group, asphalt, edge, coast, groundY, surfaceY, larcomar, top, lamps, verges, parking,
     /** Adds glow pools for other light points (park lanterns) and builds the glow layer once. */
     lights(extra: Point[]) {
       for (const [x, z] of extra) pool(x, z)

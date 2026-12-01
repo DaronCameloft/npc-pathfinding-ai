@@ -12,6 +12,7 @@ import { breakableObstacles } from '../physics/debris'
 import { buildStreetProps } from '../world/street-props'
 import { streamSigns } from '../world/signs'
 import { buildMalecon } from '../world/malecon'
+import { buildChimneys, buildLarcomar } from '../world/larcomar'
 import { buildSkyLife } from '../world/sky-life'
 import { loadVehicles, vehicleNight } from '../actors/vehicles'
 import { loadPeople } from '../actors/people'
@@ -67,23 +68,36 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   const sun=new DirectionalLight('#fff3dc',3),hemi=new HemisphereLight('#9fc3ef','#8a7a62',.35)
   sun.shadow.normalBias=.08;sun.shadow.bias=-.0002
   scene.add(sky,sun,sun.target,hemi)
-  const terrain=buildTerrain(index),landmarks=buildLandmarks(index,terrain.edge),buildings=streamBuildings(index)
-  const parks=buildParks(index,terrain.groundY)
-  terrain.lights([...landmarks.lamps,...parks.lamps])
-  const vegetation=buildVegetation([...index.trees,...terrain.verges],index.palms??[],terrain.groundY,index.parkTrees??[])
+  const terrain=buildTerrain(index),plan=terrain.larcomar
+  // Inside Larcomar's footprint the mall owns every surface: generic trees, benches and lamps stay out.
+  const keep=([x,z]:readonly number[])=>!plan?.inOwned(x,z)
+  const trees=index.trees.filter(keep),parkTrees=(index.parkTrees??[]).filter(keep),palms=(index.palms??[]).filter(keep),verges=terrain.verges.filter(keep)
+  const landmarks=buildLandmarks(index,terrain.top,plan?[plan.spine.x[0]-3,plan.spine.x[plan.spine.length]+3]:undefined),buildings=streamBuildings(index)
+  const parks=buildParks({...index,benches:(index.benches??[]).filter(keep),bins:(index.bins??[]).filter(keep),lamps:index.lamps.filter(keep)},terrain.groundY,keep)
+  const allSigns=[...(index.signs??[])]
+  const mall=plan?buildLarcomar(plan,index.malecon?.larcomarShops??[],terrain.groundY,allSigns):undefined
+  terrain.lights([...landmarks.lamps,...parks.lamps,...(mall?.lights??[])])
+  const vegetation=buildVegetation([...trees,...verges],[...palms,...(mall?.palms??[])],terrain.groundY,parkTrees)
   const parked=buildParked(terrain.parking,terrain.groundY)
   const props=buildStreetProps(index,terrain.groundY)
   // Larcomar and La Rosa Náutica (their storefront signs join the streamed boards).
-  const allSigns=[...(index.signs??[])],malecon=buildMalecon(index.malecon,terrain.edge,terrain.groundY,allSigns)
+  const malecon=buildMalecon(index.malecon,terrain.groundY)
   const signs=streamSigns(allSigns)
-  const collision=new Collision(index.footprints??[],terrain.edge)
+  const chimneys=index.malecon?.chimneys??[]
+  const solidCollision=new Collision([...(index.footprints??[]),...chimneys],terrain.top)
+  // Inside the mall the physics walls and the floor query take over from the flat raster.
+  const collision={walk:(x:number,z:number,r?:number)=>plan?.inOwned(x,z)?true:solidCollision.walk(x,z,r),blocked:(x:number,z:number)=>plan?.inOwned(x,z)?false:solidCollision.blocked(x,z)}
+  /** Height the feet stand on at (x, z) for a body near height y: mall levels, else ground + paving. */
+  const standY=(x:number,z:number,y=0)=>mall?.floorAt(x,z,y)??terrain.groundY(x,z)+terrain.surfaceY(x,z)
   // Small static obstacles: trunks, poles, benches and bins (plus the parked cars).
   const trunk=(r:number)=>([x,z]:number[])=>({x,z,yaw:0,hw:r,hh:3,hl:r})
-  const obstacles=[...parked.obstacles,...[...index.trees,...(index.parkTrees??[]),...(index.palms??[]),...terrain.verges].map(trunk(.32)),
+  const obstacles=[...parked.obstacles,...[...trees,...parkTrees,...palms,...verges].map(trunk(.32)),
     ...breakableObstacles(),
-    ...(index.benches??[]).map(([x,z,yaw])=>({x,z,yaw,hw:.98,hh:.3,hl:.26}))]
+    ...(index.benches??[]).filter(keep).map(([x,z,yaw])=>({x,z,yaw,hw:.98,hh:.3,hl:.26}))]
   const skyLife=buildSkyLife(terrain.edge,index.parks,terrain.groundY)
   scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group,props.group,signs.group,malecon.group,skyLife.group)
+  if(mall)scene.add(mall.group)
+  if(chimneys.length)scene.add(buildChimneys(chimneys))
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)
@@ -192,7 +206,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     else renderer.render(scene,camera)
   }
   if(WEATHERS.includes(new URLSearchParams(location.search).get('clima') as Weather))setWeather(new URLSearchParams(location.search).get('clima') as Weather)
-  return {scene,camera,index,skyLife,edge:terrain.edge,coast:terrain.coast,groundY:terrain.groundY,signs:allSigns,obstacles,collision,parkedCars:parked,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
+  return {scene,camera,index,skyLife,edge:terrain.edge,coast:terrain.coast,groundY:terrain.groundY,standY,surfaceY:terrain.surfaceY,larcomar:plan,mall,signs:allSigns,obstacles,collision,parkedCars:parked,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
     setWeather,getWeather:()=>weather,
     setTimeScale:(s:number)=>{timeScale=s},sun:direction,dispose:()=>{
     disposed=true;observer.disconnect();buildings.dispose();env?.dispose();asphalt.dispose();effects?.dispose();renderer.dispose()

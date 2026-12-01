@@ -52,19 +52,19 @@ export function paverMaterial() {
   const h = hash(cell.floor())
   const tone = mix(vec3(.5, .32, .26), vec3(.6, .44, .38), h.mul(.7).add(fbm(.5, 7).mul(.3))).mul(fbm(.08, 3).mul(.14).add(.92))
   const c = tone.mul(float(1).sub(joints(cell, .05).mul(.28))).mul(float(1).sub(wet.mul(.3)))
-  return standard(c, mix(float(.8), float(.3), wet), { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  return standard(c, mix(float(.8), float(.3), wet), { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -4 })
 }
 /** Malecón promenades: warm tan concrete in large slabs (Larcomar, Parque Salazar). */
 export function promenadeMaterial() {
   const tile = vec2(p.x, p.z).div(1.8)
   const c = mix(vec3(.6, .47, .31), vec3(.72, .6, .43), fbm(.25, 9)).sub(hash(tile.floor()).mul(.05))
     .mul(float(1).sub(joints(tile, .008).mul(.25))).mul(float(1).sub(wet.mul(.3)))
-  return standard(c, mix(float(.85), float(.32), wet), { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  return standard(c, mix(float(.85), float(.32), wet), { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -6 })
 }
 /** Red bike lanes (ciclovías) with a worn surface. */
 export function cyclewayMaterial() {
   const c = mix(vec3(.42, .07, .05), vec3(.55, .13, .08), fbm(.6, 8)).mul(float(1).sub(wet.mul(.25)))
-  return standard(c, mix(float(.8), float(.3), wet), { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  return standard(c, mix(float(.8), float(.3), wet), { polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -8 })
 }
 /** Open paving and bare ground between buildings. */
 export function groundMaterial() {
@@ -88,13 +88,13 @@ export function turfMaterial() {
 }
 export function curbMaterial() {
   const c = mix(vec3(.46, .45, .43), vec3(.56, .55, .52), n2(.8, 11))
-  return standard(c, float(.8), { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
+  return standard(c, float(.8), { polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -10 })
 }
 /** Road paint: white or yellow, worn by tyres. */
 export function paintMaterial(yellow: boolean) {
   const wear = smoothstep(.35, .75, fbm(.9, yellow ? 13 : 17))
   const c = mix(yellow ? vec3(.86, .66, .16) : vec3(.86, .86, .83), vec3(.33, .33, .33), wear.mul(.5))
-  return standard(c, float(.6), { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+  return standard(c, float(.6), { polygonOffset: true, polygonOffsetFactor: yellow ? -2 : -3, polygonOffsetUnits: yellow ? -3 : -5 })
 }
 /** Lima's cliff: grey-brown gravel conglomerate with strata and planted patches. */
 export function cliffMaterial() {

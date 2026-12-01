@@ -80,28 +80,6 @@ function node(color: N, rough: N, extra: Partial<MeshStandardNodeMaterial> = {},
   if (metal) m.metalnessNode = metal
   return m
 }
-/** Larcomar storefronts: tall glass bays, mullions every 2.4 m, a transom and a cream fascia; lit at night. */
-function storefront() {
-  const u: N = uv().x, v: N = uv().y, bay = fract(u.div(2.4))
-  const mullion = step(bay, .03).max(step(.97, bay)), transom = step(abs(v.sub(3)), .05)
-  const fascia = step(5.6, v), glass = float(1).sub(max(mullion, max(transom, fascia)))
-  const shop = noise2(vec2(u.div(7).floor(), 3), 1, 1)
-  const inside = mix(vec3(.07, .08, .09), vec3(.16, .13, .1), shop)
-  const c = mix(mix(vec3(.82, .8, .76), vec3(.25, .27, .28), max(mullion, transom)), inside, glass)
-  const warm = vec3(1, .78, .52).mul(shop.mul(.6).add(.5))
-  return node(c, mix(float(.6), float(.05), glass), {}, warm.mul(glass).mul(night.mul(1.1).add(.06)).mul(step(v, 5.5)), glass.mul(.45))
-}
-function cream() { const n = noise2(P.xz.add(P.y), .5, 1); return node(vec3(.85, .82, .76).mul(n.mul(.08).add(.94)).mul(float(1).sub(step(fract(P.y.div(3.5)), .03).mul(.12))), float(.82)) }
-function travertine() {
-  const t: N = P.xz.div(.8), j = step(fract(t.x), .03).max(step(fract(t.y), .03))
-  return node(mix(vec3(.78, .72, .62), vec3(.86, .81, .71), noise2(t.floor(), 1, 2)).mul(float(1).sub(j.mul(.2))), float(.7))
-}
-function stoneWall() {
-  const q: N = vec2(uv().x.div(1.2).add(step(.5, fract(uv().y.div(1))).mul(.5)), uv().y.div(.5)), j = step(fract(q.x), .05).max(step(fract(q.y), .08))
-  return node(mix(vec3(.45, .41, .35), vec3(.6, .55, .47), noise2(q.floor(), 1, 3)).mul(float(1).sub(j.mul(.3))), float(.95))
-}
-function metalRoof() { return node(mix(vec3(.58, .6, .62), vec3(.4, .42, .44), step(fract(uv().x.div(.6)), .06)), float(.32), {}, undefined, float(.85)) }
-function yellowStairs() { return node(mix(vec3(.88, .68, .1), vec3(.7, .52, .05), step(fract(uv().y.div(.3)), .15)), float(.6)) }
 /** Victorian siding of La Rosa Náutica: cream boards, white-framed sash windows lit warm at night. */
 function siding() {
   const u: N = uv().x, v: N = uv().y
@@ -135,103 +113,6 @@ function rockMaterial() { return node(mix(vec3(.2, .19, .18), vec3(.36, .34, .31
 
 export type Sign = [number, number, number, number, number, string, string]
 
-/** Larcomar's terraces: [inner, outer] distance beyond the cliff edge (m) and terrace floor height. */
-export const LARCOMAR_TIERS = [[0, 14, -7], [14, 28, -14], [28, 38, -21]] as const
-/**
- * The terrain carves the cliff under Larcomar's terraces: returns the floor height to dig down to,
- * or undefined outside the mall. `range` is the x-extent of the OSM outline.
- */
-export function larcomarCut(range: [number, number] | undefined, x: number, d: number) {
-  if (!range || x < range[0] - 1 || x > range[1] + 1) return undefined
-  for (const [a, b, top] of LARCOMAR_TIERS) if (d > a - .5 && d <= b + .5) return top - .4
-  return undefined
-}
-
-/**
- * Larcomar (1998): a mall dug into the top of the cliff. In OSM the cliff line follows its seaward
- * face, so the outline is the roof (the Malecón-level plaza with pergolas) and the shops open onto
- * three terraces cut into the cliff below, each one storey lower and further out: glass storefronts
- * with the real businesses, glass railings, a curved metal roof, the long yellow stair and the lowest
- * terrace on a stone wall with umbrellas and a row of cacti.
- */
-function buildLarcomar(outline: Point[], shops: [string, string][], edge: (x: number) => number, groundY: (x: number, z: number) => number, group: Group, signs: Sign[]) {
-  const xs = outline.map(p => p[0]), x0 = Math.min(...xs) + 1, x1 = Math.max(...xs) - 1
-  const glassM = new Mesher(), creamM = new Mesher(), floorM = new Mesher(), stoneM = new Mesher(), railM = new Mesher()
-  // Roof plaza on the outline, with a glass railing along the edge.
-  floorM.cap(outline, .04)
-  const step = 2, cols: number[] = []
-  for (let x = x0; x <= x1 + .01; x += step) cols.push(Math.min(x, x1))
-  const line = (dist: number) => cols.map(x => [x, edge(x) + dist] as Point)
-  for (let i = 1; i < cols.length; i++) { const a = line(0); railM.wall(a[i - 1], a[i], 0, 1.1) }
-  let shopIndex = 0
-  LARCOMAR_TIERS.forEach(([a, b, top], k) => {
-    const inner = line(a), outer = line(b), above = k === 0 ? 0 : LARCOMAR_TIERS[k - 1][2]
-    for (let i = 1; i < cols.length; i++) {
-      const [p0, p1, q0, q1] = [inner[i - 1], inner[i], outer[i - 1], outer[i]]
-      floorM.quad([p0[0], top, p0[1]], [p1[0], top, p1[1]], [q1[0], top, q1[1]], [q0[0], top, q0[1]], p0, p1, q1, q0)
-      // Storefronts on the inner side (under the level above), real names above them.
-      const u = (i - 1) * step
-      glassM.wall(p0, p1, top, above - .01, u)
-      // Outer side: glass railing; the lowest terrace stands on a stone retaining wall over the cliff.
-      if (k < LARCOMAR_TIERS.length - 1) railM.wall(q0, q1, top, top + 1.1)
-      else { stoneM.wall(q0, q1, Math.min(groundY(q0[0], q0[1] + 1), top) - 6, top + .95, u) }
-    }
-    // Cream end walls closing each terrace level.
-    for (const i of [0, cols.length - 1]) {
-      const p = inner[i], q = outer[i]
-      creamM.wall(p, q, top - 8, above + (k === 0 ? 0 : .02))
-    }
-    for (let s = 3; s + 4 < cols.length * step && shopIndex < shops.length; s += 8) {
-      const ci = Math.min(cols.length - 2, Math.floor(s / step)), p = inner[ci], q = inner[ci + 1]
-      const dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1
-      let nx = dz / l, nz = -dx / l
-      if (nz < 0) { nx = -nx; nz = -nz }
-      const [name, cat] = shops[shopIndex++]
-      signs.push([(p[0] + q[0]) / 2 + nx * .12, (p[1] + q[1]) / 2 + nz * .12, Math.atan2(nx, nz), 3, above - .9, name, cat])
-    }
-  })
-  // Pergolas on the plaza near the edge (steel posts, slatted roof).
-  const pergola = new Mesher(), steel = new MeshStandardMaterial({ color: '#2b3033', roughness: .5, metalness: .7 })
-  for (let x = x0 + 8; x < x1 - 8; x += 16) {
-    const zA = edge(x) - 11, zB = edge(x) - 3
-    if (!pointIn([x, zA], outline)) continue
-    for (const [px, pz] of [[x - 5, zA], [x + 5, zA], [x - 5, zB], [x + 5, zB]] as Point[]) {
-      pergola.wall([px - .1, pz], [px + .1, pz], 0, 3.4); pergola.wall([px, pz - .1], [px, pz + .1], 0, 3.4)
-    }
-    for (let s = -5.5; s <= 5.5; s += .45) pergola.quad([x + s, 3.4, zA - .3], [x + s + .12, 3.4, zA - .3], [x + s + .12, 3.4, zB + .3], [x + s, 3.4, zB + .3], [0, 0], [.1, 0], [.1, 8], [0, 8])
-  }
-  // Curved metal roof sheltering the western storefronts of the first terrace.
-  const vault = new Mesher(), span = Math.min(48, (x1 - x0) * .3)
-  for (let k = 0; k < 12; k++) {
-    const a0 = k / 12 * Math.PI, a1 = (k + 1) / 12 * Math.PI, r = 6.5
-    const V = (x: number, a: number): number[] => [x, -7 + 4.2 + Math.sin(a) * 2, edge(x) + 7 - Math.cos(a) * r]
-    vault.quad(V(x0 + 2, a0), V(x0 + 2 + span, a0), V(x0 + 2 + span, a1), V(x0 + 2, a1), [0, a0 * r], [span, a0 * r], [span, a1 * r], [0, a1 * r])
-  }
-  // The long yellow stair down the eastern end, from the plaza to the lowest terrace.
-  const stairs = new Mesher(), n = 70, bottom = LARCOMAR_TIERS[2][2], reach = LARCOMAR_TIERS[2][1] - 3
-  for (let i = 0; i < n; i++) {
-    const t = i / n, x = x1 - 6 - t * 6, z = edge(x) + 1 + t * reach, y = bottom * t, w = 1.6
-    stairs.quad([x - w, y, z], [x + w, y, z], [x + w, y, z + reach / n], [x - w, y, z + reach / n], [0, i * .3], [3.2, i * .3], [3.2, i * .3 + .3], [0, i * .3 + .3])
-    stairs.quad([x - w, y, z], [x + w, y, z], [x + w, y + .3, z], [x - w, y + .3, z], [0, i * .3], [3.2, i * .3], [3.2, i * .3 + .3], [0, i * .3 + .3])
-  }
-  const glassRail = new MeshStandardMaterial({ color: '#cfe3e6', roughness: .05, metalness: .1, transparent: true, opacity: .28, side: DoubleSide })
-  group.add(glassM.mesh(storefront()), creamM.mesh(cream()), floorM.mesh(travertine()), stoneM.mesh(stoneWall()), railM.mesh(glassRail, false),
-    pergola.mesh(steel), vault.mesh(metalRoof()), stairs.mesh(yellowStairs()))
-  // Lowest terrace: umbrellas with tables, and the row of columnar cacti along its parapet.
-  const dummy = new Object3D(), umbrellas: number[][] = [], cacti: number[][] = [], [la, lb, lt] = LARCOMAR_TIERS[2]
-  for (let x = x0 + 1; x < x1 - 9; x += 1.3) cacti.push([x, lt + .95, edge(x) + lb - .4, 1 + Math.abs(Math.sin(x * 7)) * 1.3])
-  for (let x = x0 + 5; x < x1 - 12; x += 5.5) for (const f of [.35, .7]) umbrellas.push([x, lt, edge(x) + la + (lb - la) * f])
-  const pole = new CylinderGeometry(.04, .04, 2.4, 6).translate(0, 1.2, 0), canopy = new ConeGeometry(1.5, .55, 10, 1, true).translate(0, 2.4, 0)
-  const table = new CylinderGeometry(.45, .45, .05, 12).translate(0, .75, 0), cactus = new CylinderGeometry(.13, .15, 1, 7).translate(0, .5, 0)
-  const white = new MeshStandardMaterial({ color: '#f1eee6', roughness: .8, side: DoubleSide })
-  const add = (g: BufferGeometry, m: MeshStandardMaterial, list: number[][], scaleY = false) => {
-    const mesh = new InstancedMesh(g, m, Math.max(1, list.length)); mesh.count = list.length
-    list.forEach((e, i) => { dummy.position.set(e[0], e[1], e[2]); dummy.scale.set(1, scaleY ? e[3] : 1, 1); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix) })
-    mesh.castShadow = true; mesh.computeBoundingSphere(); group.add(mesh)
-  }
-  add(pole, steel, umbrellas); add(canopy, white, umbrellas); add(table, white, umbrellas)
-  add(cactus, new MeshStandardMaterial({ color: '#3f6a3a', roughness: .8 }), cacti, true)
-}
 /** Frustum roof from a rectangle (local frame) to a smaller one: mansard / hip / pyramid. */
 function frustum(m: Mesher, cx: number, cz: number, yaw: number, l: number, w: number, y0: number, h: number, inset: number) {
   const c = Math.cos(yaw), s = Math.sin(yaw)
@@ -357,12 +238,10 @@ function buildRosaNautica(rosa: Point[], pier: Point[], jetty: Point[] | undefin
   void groundY
 }
 
-/** Builds Larcomar and La Rosa Náutica; extra storefront signs are appended to `signs`. */
-export function buildMalecon(data: { larcomar: Point[]; larcomarShops: [string, string][]; rosa: Point[]; pier: Point[]; jetties: Point[][] } | undefined,
-  edge: (x: number) => number, groundY: (x: number, z: number) => number, signs: Sign[]) {
+/** Builds La Rosa Náutica and the rock jetties (Larcomar lives in larcomar.ts). */
+export function buildMalecon(data: { rosa: Point[]; pier: Point[]; jetties: Point[][] } | undefined, groundY: (x: number, z: number) => number) {
   const group = new Group()
   if (!data) return { group }
-  if (data.larcomar.length > 3) buildLarcomar(data.larcomar, data.larcomarShops, edge, groundY, group, signs)
   if (data.rosa.length > 3 && data.pier.length > 3) {
     const jetty = data.jetties.find(j => j.some(p => pointIn(p, data.pier)) || data.pier.some(p => pointIn(p, j)))
     buildRosaNautica(data.rosa, data.pier, jetty, groundY, group)
