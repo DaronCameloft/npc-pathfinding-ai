@@ -167,7 +167,8 @@ async function boot(){
       let closest=Infinity,area='Miraflores'
       for(const [key,p] of Object.entries(POI)){const d=Math.hypot(p[0]-x,p[1]-z);if(d<closest&&d<380){closest=d;area=labels[key as keyof typeof POI]}}
       const street=names.at(x,z)
-      el('street').textContent=street??area;el('place').textContent=street&&area!==street?area+' · Miraflores':'Miraflores'
+      el('street').textContent=street??area
+      el('place').textContent=street?(area!=='Miraflores'?area+' · ':'')+'Miraflores':area!=='Miraflores'?'Miraflores · Lima':'Lima · Perú'
       const w=view.getWeather();if(w!==shownWeather){shownWeather=w;el('weather').textContent=WEATHER_ICON[w]}
       el('gps').hidden=!gps.destination
       if(gps.destination){
