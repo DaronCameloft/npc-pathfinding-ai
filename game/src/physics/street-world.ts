@@ -2,11 +2,14 @@ import type Rapier from '@dimforge/rapier3d-compat'
 import type { Collider, DynamicRayCastVehicleController, RigidBody } from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three/webgpu'
 import type { Group } from 'three/webgpu'
+import { CarDrive, createChassis, makeController, type DriveInput } from './drive'
+
+const scratch = new Vector3()
 
 type Library = typeof Rapier
 /** Procedural (actors/models.ts) and imported (actors/vehicles.ts) cars share this shape. */
 export type CarModel = { root: Group; roof: Group; wheels: Group[]; wheelPositions: [number, number, number][]; wheelRadius: number; spec: { name: string; w: number; l: number; h: number }; lod?: (far: boolean) => void }
-export type VehicleBody = { body: RigidBody; collider: Collider; controller?: DynamicRayCastVehicleController; offset: number }
+export type VehicleBody = { body: RigidBody; collider: Collider; controller?: DynamicRayCastVehicleController; drive?: CarDrive; offset: number; lastSpeed?: number }
 
 export async function createPhysics(canWalk: (x: number, z: number) => boolean) {
   const R = (await import('@dimforge/rapier3d-compat')).default
@@ -101,73 +104,51 @@ export class StreetPhysics {
   staticId(colliderHandle: number) { return this.colliderStatic.get(colliderHandle) }
 
   carBody(model: CarModel, x: number, z: number, yaw: number): VehicleBody {
-    const offset = model.wheelRadius + 0.27
-    const desc = this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x, offset, z)
-      .setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) })
-      .setLinearDamping(0.12).setAngularDamping(1.1)
-    const body = this.world.createRigidBody(desc)
-    const halfHeight = Math.max(0.15, (model.spec.h - 0.38) * 0.48)
-    const mass = model.spec.name === 'Moto' ? 220 : model.spec.l > 5 ? 2350 : 1150
-    const { w, l } = model.spec, h = halfHeight * 2
-    // Low centre of mass (engine and floor pan) so cars lean in corners instead of tipping over.
-    const collider = this.world.createCollider(this.R.ColliderDesc.cuboid(w * 0.49, halfHeight, l * 0.49)
-      .setTranslation(0, halfHeight + 0.38 - offset, 0).setFriction(0.53)
-      .setMassProperties(mass, { x: 0, y: -halfHeight * 0.85, z: l * 0.04 },
-        { x: mass / 12 * (h * h + l * l) * 1.3, y: mass / 12 * (w * w + l * l), z: mass / 12 * (w * w + h * h) * 1.3 },
-        { x: 0, y: 0, z: 0, w: 1 }), body)
-    return { body, collider, offset }
+    return createChassis(this.R, this.world, model.spec, model.wheelRadius, x, z, yaw)
   }
 
+  /** Turns a parked or wrecked car into a driven physical vehicle (idempotent). */
   drive(car: VehicleBody, model: CarModel) {
-    if (car.controller) return
+    if (car.controller) return car.drive!
     car.body.setBodyType(this.R.RigidBodyType.Dynamic, true)
     car.body.enableCcd(true)
     // Two-wheeled vehicles balance while the rider is aboard.
     if (model.wheels.length === 2) car.body.setEnabledRotations(false, true, false, true)
-    const controller = this.world.createVehicleController(car.body)
-    controller.indexUpAxis = 1
-    controller.setIndexForwardAxis = 2
-    for (const [x, , z] of model.wheelPositions) {
-      controller.addWheel({ x, y: 0.055, z }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, 0.29, model.wheelRadius)
-      const index = controller.numWheels() - 1
-      controller.setWheelSuspensionStiffness(index, 38)
-      controller.setWheelSuspensionCompression(index, 4.6)
-      controller.setWheelSuspensionRelaxation(index, 5.3)
-      controller.setWheelMaxSuspensionTravel(index, 0.18)
-      controller.setWheelFrictionSlip(index, 2.45)
-    }
+    const controller = makeController(this.R, this.world, car.body, model.wheelPositions, model.wheelRadius, car.body.mass())
     car.controller = controller
+    car.drive = new CarDrive(this.R, this.world, car.body, car.collider, controller, model.spec, model.wheelPositions.map(p => p[2]))
+    return car.drive
   }
-  /** gas ∈ [-1,1]: pressing back while rolling forward brakes first, then reverses. */
-  control(car: VehicleBody, gas: number, steer: number, skid: boolean) {
-    const controller = car.controller
-    if (!controller) return
-    const count = controller.numWheels()
-    const signed = controller.currentVehicleSpeed(), speed = Math.abs(signed)
-    const braking = gas !== 0 && signed * gas < -0.8
-    const mass = car.body.mass()
-    // Torque falls off towards the top speed (~150 km/h forward, ~35 km/h in reverse).
-    const top = gas < 0 ? 10 : 42
-    const drive = braking ? 0 : gas * mass * 7.2 * Math.max(0, 1 - Math.pow(speed / top, 2)) / count
-    for (let i = 0; i < count; i++) {
-      const front = i < count / 2
-      controller.setWheelSteering(i, front ? steer * (0.55 / (1 + speed / 16)) : 0)
-      controller.setWheelEngineForce(i, drive)
-      controller.setWheelBrake(i, braking ? (front ? 1.6 : 1.1) : skid && !front ? 6 : gas === 0 ? 0.12 : 0)
-      controller.setWheelFrictionSlip(i, skid && !front ? 0.9 : front ? 2.9 : 2.6)
-      controller.setWheelSideFrictionStiffness(i, skid && !front ? 0.55 : 1)
-    }
-    // Light downforce keeps the car planted at speed.
-    car.body.applyImpulse({ x: 0, y: -mass * speed * 0.0009, z: 0 }, true)
-    controller.updateVehicle(1 / 60, this.R.QueryFilterFlags.EXCLUDE_SENSORS, undefined,
-      collider => collider.handle !== car.collider.handle)
+  /** Back to a kinematic body posed by the traffic (towed wrecks). */
+  park(car: VehicleBody) {
+    if (car.controller) this.world.removeVehicleController(car.controller)
+    car.controller = undefined; car.drive = undefined
+    car.body.setBodyType(this.R.RigidBodyType.KinematicPositionBased, true)
   }
-  syncCar(car: VehicleBody, model: CarModel) {
+  /** One fixed step of driver input for a physical car (wrecks get no throttle and a locked rear axle). */
+  control(car: VehicleBody, input: DriveInput) {
+    car.drive?.update(input, this.world.timestep)
+  }
+  /** Copies the body pose to the model, with cosmetic squat, dive and lean from the accelerations. */
+  syncCar(car: VehicleBody, model: CarModel, dt = 1 / 60) {
     const t = car.body.translation()
     const q = car.body.rotation()
     model.root.quaternion.set(q.x, q.y, q.z, q.w)
     model.root.position.set(0, -car.offset, 0).applyQuaternion(model.root.quaternion)
-    model.root.position.add(new Vector3(t.x, t.y, t.z))
+    model.root.position.add(scratch.set(t.x, t.y, t.z))
+    const drive = car.drive
+    if (drive && dt > 0) {
+      const v = car.body.linvel(), w = car.body.angvel()
+      const forward = scratch.set(0, 0, 1).applyQuaternion(model.root.quaternion)
+      const speed = v.x * forward.x + v.z * forward.z
+      const accel = (speed - (car.lastSpeed ?? speed)) / dt
+      car.lastSpeed = speed
+      // Lateral acceleration ≈ speed · yaw rate; smoothed so the body settles like it has springs.
+      const pitch = Math.max(-.05, Math.min(.05, -accel * .0042)), roll = Math.max(-.065, Math.min(.065, speed * w.y * .0033))
+      const k = 1 - Math.exp(-dt * 7)
+      model.roof.rotation.x += (pitch - model.roof.rotation.x) * k
+      model.roof.rotation.z += (roll - model.roof.rotation.z) * k
+    }
     for (let i = 0; i < model.wheels.length && car.controller; i++) {
       const wheel = model.wheels[i]
       wheel.rotation.y = car.controller.wheelSteering(i) ?? 0

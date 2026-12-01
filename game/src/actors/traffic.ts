@@ -188,8 +188,7 @@ export class Traffic {
     // Wrecks far behind the player are towed away: repaired and put back on a lane.
     for (const car of this.cars) if (car.wrecked && car !== driving && car.model.root.position.distanceToSquared(player) > 200 ** 2) {
       const at = this.pick(player, 140, 260); if (!at) continue
-      if (car.physics.controller) { this.physics.world.removeVehicleController(car.physics.controller); car.physics.controller = undefined }
-      car.physics.body.setBodyType(this.physics.R.RigidBodyType.KinematicPositionBased, true)
+      this.physics.park(car.physics)
       car.model.roof.scale.z = 1; car.rolled = false; car.wrecked = false
       car.lane = { edge: at.e, s: at.s, speed: 0, factor: .85 + Math.random() * .3, yaw: 0 }
       this.place(car, at.e, at.s)

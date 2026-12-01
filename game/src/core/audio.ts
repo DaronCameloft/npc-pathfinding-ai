@@ -1,4 +1,5 @@
 import { AudioListener, Object3D, PerspectiveCamera, PositionalAudio } from 'three/webgpu'
+import type { Telemetry } from '../physics/drive'
 
 const stations = ['Apagada', 'Frecuencia Caliza', 'Pulso del Sur', 'Horizonte de Sal'] as const
 const melodies = [
@@ -19,6 +20,8 @@ export class StreetAudio {
   private nextBeat = 0
   private paused = false
   private vehicle?: Object3D
+  private engineNodes: AudioNode[] = []
+  private engine?: { saw: OscillatorNode; sub: OscillatorNode; filter: BiquadFilterNode; tyreGain: GainNode }
   constructor(private camera: PerspectiveCamera) {}
 
   get radio() { return stations[this.station] }
@@ -48,26 +51,42 @@ export class StreetAudio {
     if (this.listener.context.state === 'suspended') void this.listener.context.resume().catch(() => undefined)
   }
 
+  /**
+   * Engine: a sawtooth at the firing frequency plus a square sub-octave, through a low-pass that opens
+   * with the revs. Tyres: band-passed noise whose gain follows the lateral slip.
+   */
   setVehicle(vehicle?: Object3D) {
     if (this.motor) {
-      this.oscillator?.stop()
+      for (const node of this.engineNodes) { if (node instanceof OscillatorNode || node instanceof AudioBufferSourceNode) node.stop(); node.disconnect() }
+      this.engineNodes = []
       this.motor.disconnect()
       this.motor.removeFromParent()
       this.motor = undefined
       this.oscillator = undefined
     }
     this.vehicle = vehicle
-    if (!vehicle || !this.listener) return
+    if (!vehicle || !this.listener || !this.noise) return
+    const ctx = this.listener.context
     const audio = new PositionalAudio(this.listener)
-    const oscillator = this.listener.context.createOscillator()
-    oscillator.type = 'triangle'
-    oscillator.frequency.value = 39
-    audio.setNodeSource(oscillator)
-    audio.setRefDistance(3)
-    audio.setVolume(0.14)
+    const saw = ctx.createOscillator(), sub = ctx.createOscillator()
+    saw.type = 'sawtooth'; sub.type = 'square'
+    saw.frequency.value = 34; sub.frequency.value = 17
+    const subGain = ctx.createGain(); subGain.gain.value = .55
+    const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 380; filter.Q.value = 2.4
+    const mix = ctx.createGain(); mix.gain.value = .5
+    saw.connect(filter); sub.connect(subGain).connect(filter); filter.connect(mix)
+    const tyres = ctx.createBufferSource(); tyres.buffer = this.noise; tyres.loop = true
+    const band = ctx.createBiquadFilter(); band.type = 'bandpass'; band.frequency.value = 1150; band.Q.value = 3.5
+    const tyreGain = ctx.createGain(); tyreGain.gain.value = 0
+    tyres.connect(band).connect(tyreGain).connect(mix)
+    audio.setNodeSource(mix as unknown as AudioBufferSourceNode)
+    audio.setRefDistance(4)
+    audio.setVolume(0.2)
     vehicle.add(audio)
-    oscillator.start()
-    this.oscillator = oscillator
+    saw.start(); sub.start(); tyres.start()
+    this.oscillator = saw
+    this.engineNodes = [saw, sub, subGain, filter, mix, tyres, band, tyreGain]
+    this.engine = { saw, sub, filter, tyreGain }
     this.motor = audio
   }
 
@@ -85,10 +104,18 @@ export class StreetAudio {
     this.listener?.setMasterVolume(paused ? 0 : 0.7)
   }
 
-  update(speed: number) {
+  update(speed: number, car?: Telemetry) {
     if (!this.listener || this.paused) return
     const ctx = this.listener.context
-    this.oscillator?.frequency.setTargetAtTime(32 + Math.min(35, speed) * 2, ctx.currentTime, 0.1)
+    if (this.engine) {
+      const revs = car?.revs ?? Math.min(1, speed / 30), now = ctx.currentTime
+      const f = 26 + revs * 118
+      this.engine.saw.frequency.setTargetAtTime(f, now, .06)
+      this.engine.sub.frequency.setTargetAtTime(f / 2, now, .06)
+      this.engine.filter.frequency.setTargetAtTime(240 + revs * 1500, now, .08)
+      const screech = car?.skidding ? Math.min(.55, .12 + (car.slip - 1.5) * .06) : 0
+      this.engine.tyreGain.gain.setTargetAtTime(Math.max(0, screech), now, .05)
+    }
     if (!this.vehicle || !this.station || ctx.currentTime < this.nextBeat) return
     const i = this.station - 1
     const pitch = melodies[i][this.beat % 16]

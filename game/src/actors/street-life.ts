@@ -33,6 +33,8 @@ const vertical = new Vector3(0, 1, 0)
 const axis = new Vector3(), target = new Vector3(), view = new Vector3(), aim = new Vector3()
 const origin = new Vector3(), forward = new Vector3()
 const rotation = new Quaternion()
+/** Loose wrecks roll to a stop with the rear axle locked. */
+const wreck = { throttle: 0, brake: 0, steer: 0, handbrake: true }
 const gunGeometry = new BoxGeometry(1, 1, 1)
 const barrierBlack = new MeshStandardMaterial({color:0x353b37})
 const barrierOchre = new MeshStandardMaterial({color:0xeaa961})
@@ -97,7 +99,6 @@ export class StreetLife {
   private clock = 0
   private previousTime = 0
   private driverIndex = 0
-  private steering = 0
   private night = false
   private headlights = [new SpotLight(0xffe8b9, 125, 36, 0.36, 0.47), new SpotLight(0xffe3b0, 92, 28, 0.38, 0.5)]
   private pointerX = 0
@@ -142,9 +143,11 @@ export class StreetLife {
   }
   get status() {
     const nearby = this.traffic.nearest(this.position)
-    const interaction = this.boarding ? 'Abriendo puerta…' : this.driving ? 'E · Bajar' : nearby ? 'E · Subir al ' + nearby.model.spec.name.toLowerCase() : ''
+    const t = this.driving?.physics.drive?.telemetry
+    const interaction = this.boarding ? 'Abriendo puerta…' : this.driving?.rolled ? 'X · Enderezar el vehículo' : this.driving ? 'E · Bajar' : nearby ? 'E · Subir al ' + nearby.model.spec.name.toLowerCase() : ''
     return { health: Math.ceil(this.health), armor: Math.ceil(this.armor), speed: Math.round(this.runSpeed * 3.6),
-      vehicle: this.driving?.model.spec.name ?? '', radio: this.sound.radio, weapon: weapons[this.weapon], interaction }
+      vehicle: this.driving?.model.spec.name ?? '', radio: this.sound.radio, weapon: weapons[this.weapon], interaction,
+      gear: t ? (t.gear < 0 ? 'R' : Math.abs(t.speed) < .4 ? 'N' : String(t.ratio)) : '', revs: t?.revs ?? 0, skidding: t?.skidding ?? false }
   }
   setRoads(roads: Road[]) { this.traffic.seed(roads, this.options.spawn, this.options.signals) }
   setNight(night: boolean) { this.night = night }
@@ -234,7 +237,11 @@ export class StreetLife {
         this.options.onMessage?.(station)
       }
       if (e.code === 'KeyQ' && !this.driving && this.cooldown <= 0) { this.dodge = 0.34; this.cooldown = 0.72; if ('roll' in this.avatar) this.avatar.roll() }
-      if (e.code === 'KeyX' && this.driving && !this.driving.rolled) {
+      if (e.code === 'KeyX' && this.driving?.rolled) {
+        // Capsized: put the car back on its wheels.
+        this.driving.physics.drive?.rightUp(); this.driving.rolled = false
+        this.driving.physics.body.setEnabledRotations(true, true, true, true)
+      } else if (e.code === 'KeyX' && this.driving && !this.driving.rolled) {
         const car = this.driving
         car.physics.body.setEnabledRotations(true, true, true, true)
         const rollAxis = forward.set(0, 0, 1).applyQuaternion(car.model.root.quaternion)
@@ -481,8 +488,16 @@ export class StreetLife {
     const car = this.driving
     if (car && this.runSpeed > 2 && this.clock - this.lastTurn > 1 && !this.dragging) {
       forward.set(0, 0, 1).applyQuaternion(car.model.root.quaternion)
-      const desired = Math.atan2(forward.x, forward.z) + Math.PI
-      this.yaw += Math.atan2(Math.sin(desired - this.yaw), Math.cos(desired - this.yaw)) * (1 - Math.exp(-dt * 2.1))
+      // Chase camera: behind the car, leaning towards the direction of travel when it slides.
+      const v = car.physics.body.linvel(), reversing = (car.physics.drive?.telemetry.speed ?? 1) < 0
+      let heading = Math.atan2(forward.x, forward.z)
+      if (!reversing && this.runSpeed > 6) {
+        const travel = Math.atan2(v.x, v.z), slide = Math.atan2(Math.sin(travel - heading), Math.cos(travel - heading))
+        heading += Math.max(-.6, Math.min(.6, slide)) * .45
+      }
+      const desired = heading + Math.PI
+      this.yaw += Math.atan2(Math.sin(desired - this.yaw), Math.cos(desired - this.yaw)) * (1 - Math.exp(-dt * Math.min(3.6, 2.2 + this.runSpeed * .05)))
+      this.pitch += (.2 - this.pitch) * (1 - Math.exp(-dt * 1.2))
     }
     target.copy(this.position)
     target.y += car ? car.model.spec.h * 0.72 : 1.45
@@ -531,9 +546,9 @@ export class StreetLife {
     }
     if (!this.driving) this.walk(dt)
     const car = this.driving
-    const gas = Number(this.held.has('KeyW') || this.held.has('ArrowUp')) - Number(this.held.has('KeyS') || this.held.has('ArrowDown'))
+    const throttle = Number(this.held.has('KeyW') || this.held.has('ArrowUp')), brake = Number(this.held.has('KeyS') || this.held.has('ArrowDown'))
     const turn = Number(this.held.has('KeyA') || this.held.has('ArrowLeft')) - Number(this.held.has('KeyD') || this.held.has('ArrowRight'))
-    this.steering += (turn - this.steering) * Math.min(1, dt * 8)
+    const input = { throttle, brake, steer: turn, handbrake: this.held.has('Space') }
     this.physics.stream(this.position.x, this.position.z)
     this.traffic.tick(dt, this.position, car)
     if (!this.driving) this.separate()
@@ -541,14 +556,14 @@ export class StreetLife {
     this.previousTime += dt
     while (this.previousTime >= 1 / 60) {
       for (const item of this.traffic.cars) {
-        if (item.physics.controller) this.physics.control(item.physics, item === car ? gas : 0, item === car ? this.steering : 0, item !== car || this.held.has('Space'))
+        if (item.physics.controller) this.physics.control(item.physics, item === car ? input : wreck)
       }
       this.physics.world.step()
       this.previousTime -= 1 / 60
     }
     for (const item of this.traffic.cars) {
       if (!item.physics.controller) continue
-      this.physics.syncCar(item.physics, item.model)
+      this.physics.syncCar(item.physics, item.model, dt)
       const velocity = item.physics.body.linvel()
       const speed = Math.hypot(velocity.x, velocity.z)
       if (item.previousSpeed - speed > 4.2) {
@@ -587,7 +602,7 @@ export class StreetLife {
       }
     }
     this.debris.update(dt, this.position)
-    this.sound.update(this.runSpeed)
+    this.sound.update(this.runSpeed, this.driving?.physics.drive?.telemetry)
     this.updateCamera(dt)
   }
   dispose() {
