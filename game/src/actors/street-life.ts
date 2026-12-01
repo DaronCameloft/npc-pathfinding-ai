@@ -183,8 +183,10 @@ export class StreetLife {
     const lit = [this.driving, closest]
     for (let i = 0; i < this.headlights.length; i++) {
       const light = this.headlights[i], car = lit[i]
-      light.visible = this.night && !!car && !car.rolled
-      if (!light.visible || !car) continue
+      // Visible all night (a changing light count recompiles every shader); unused beams go dark.
+      light.visible = this.night
+      light.intensity = car && !car.rolled ? (i ? 92 : 125) : 0
+      if (!light.visible || !car || car.rolled) continue
       const { root, spec } = car.model
       light.position.set(0, 0.79, spec.l / 2 + 0.08).applyQuaternion(root.quaternion).add(root.position)
       light.target.position.set(0, -0.85, 12).applyQuaternion(root.quaternion).add(light.position)

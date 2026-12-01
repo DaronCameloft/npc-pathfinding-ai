@@ -64,7 +64,7 @@ function shade(f: Facade) {
   const curtain = mix(vec3(.03, .035, .04), mix(vec3(.42, .36, .28), vec3(.62, .6, .55), r2), step(.62, r))
   const tint = mix(vec3(.05, .07, .08), vec3(.10, .17, .19), isOffice.add(isTower.mul(.6)))
   const interior = mix(tint, curtain, float(1).sub(ribbon).mul(.55))
-  const lit = step(r, night.mul(mix(float(.3), float(.2), ribbon)).add(night.mul(r2).mul(.08)))
+  const lit = step(r, night.mul(mix(float(.46), float(.34), ribbon)).add(night.mul(r2).mul(.1)))
   const lamp = mix(vec3(1, .66, .36), vec3(.78, .86, 1), step(.72, r2)).mul(r2.mul(.8).add(.6))
   const frameC = mix(vec3(.12, .12, .12), vec3(.82, .82, .8), step(.5, h2(vec2(seed, 3.1))))
   let upper: N = mix(dirty, wall.mul(1.07), slab.mul(float(1).sub(opening)))
@@ -116,9 +116,9 @@ function shade(f: Facade) {
   const metalness = glass.mul(mix(float(.62), float(.8), isOffice)).mul(sFacade).add(frame.mul(.3).mul(sFacade))
     .add(float(.6).mul(sCanopy)).add(shut.mul(front).mul(.5).mul(sGround))
 
-  const windowGlow = lamp.mul(lit).mul(glass).mul(sFacade).mul(.55)
-  const shopGlow = vec3(1, .78, .5).mul(front.mul(float(1).sub(shut))).mul(sGround).mul(night).mul(.8)
-  const signGlow = signC.mul(sign).mul(sGround).mul(night).mul(.12)
+  const windowGlow = lamp.mul(lit).mul(glass).mul(sFacade).mul(.95)
+  const shopGlow = vec3(1, .8, .55).mul(front.mul(float(1).sub(shut))).mul(sGround).mul(night).mul(1.4)
+  const signGlow = signC.mul(sign).mul(sGround).mul(night).mul(.5)
   const emissive = windowGlow.add(shopGlow).add(signGlow)
   return { color, roughness, metalness, emissive }
 }

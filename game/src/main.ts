@@ -138,8 +138,12 @@ async function boot(){
   const minimap=new Minimap(el<HTMLCanvasElement>('radar'),art),look=new Vector3()
   const landmarkGlyphs=places.filter(p=>p.landmark).map(p=>({p:p.p,glyph:'★'}))
   let last=performance.now(),labelAt=0,shownWeather=''
-  function frame(now:number){const dt=Math.min(.1,(now-last)/1000);last=now
+  const walkers:Vector3[]=[]
+  // The first rAF timestamp after the long boot can predate `last` by seconds: never step backwards.
+  function frame(now:number){const dt=Math.max(0,Math.min(.1,(now-last)/1000));last=Math.max(last,now)
     survey.update(dt);district?.update(dt);view.render(dt);beacon.update(view.camera.position)
+    if(district)walkers[0]=district.life.position
+    view.skyLife.update(dt,view.camera.position,district?[...walkers,...(district.crowd?.walkers.slice(0,24).map(w=>w.person.root.position)??[])]:[])
     if(playing && !dialog.open && activities){
       const msg=activities.update(dt);el('objective').hidden=!msg;el('objective').textContent=msg
     }else el('objective').hidden=true

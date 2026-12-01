@@ -56,10 +56,10 @@ function canopy(seed: number) {
   // Leaf cards: one quad per surface sample, pushed slightly outwards and randomly rotated.
   const cp: number[] = [], cu: number[] = [], cn: number[] = [], ca: number[] = [], cr: number[] = []
   const t1 = new Vector3(), t2 = new Vector3(), up = new Vector3(0, 1, 0)
-  // Two smaller cards per surface sample: finer foliage and a ragged silhouette.
-  surface.flatMap((s, k) => [{ ...s, k, lift: .1 }, { p: s.p.clone().multiplyScalar(.93), n: s.n, k: k + 977, lift: .02 }]).forEach(({ p, n, k, lift }) => {
-    const size = .27 + noise3(k, seed, 1) * .14
-    const c = p.clone().addScaledVector(n, lift)
+  // One card per surface sample, pushed slightly out so the leaves break the core's silhouette.
+  surface.forEach(({ p, n }, k) => {
+    const size = .33 + noise3(k, seed, 1) * .15
+    const c = p.clone().addScaledVector(n, .1)
     t1.crossVectors(n, Math.abs(n.y) > .9 ? new Vector3(1, 0, 0) : up).normalize()
     t2.crossVectors(n, t1).normalize()
     const a = noise3(k, seed, 2) * Math.PI
@@ -149,7 +149,7 @@ function cardMaterial() {
   const lx: N = f.x.mul(ca).sub(f.y.mul(sa)), ly: N = f.x.mul(sa).add(f.y.mul(ca))
   const leaf: N = lx.div(.46).pow(2).add(ly.div(h2.mul(.1).add(.2)).pow(2))
   const round: N = uv().sub(.5).length()
-  const far: N = smoothstep(14, 40, cameraPosition.sub(positionWorld).length())
+  const far: N = smoothstep(18, 52, cameraPosition.sub(positionWorld).length())
   const rnd: N = attribute('_rnd', 'float')
   // Far mask: 3×3 ragged leaf clusters per card.
   const cg: N = uv().mul(3), cf: N = cg.fract().sub(.5)

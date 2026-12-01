@@ -12,6 +12,7 @@ import { breakableObstacles } from '../physics/debris'
 import { buildStreetProps } from '../world/street-props'
 import { streamSigns } from '../world/signs'
 import { buildMalecon } from '../world/malecon'
+import { buildSkyLife } from '../world/sky-life'
 import { loadVehicles, vehicleNight } from '../actors/vehicles'
 import { loadPeople } from '../actors/people'
 import { streamBuildings } from './chunks'
@@ -81,7 +82,8 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   const obstacles=[...parked.obstacles,...[...index.trees,...(index.parkTrees??[]),...(index.palms??[]),...terrain.verges].map(trunk(.32)),
     ...breakableObstacles(),
     ...(index.benches??[]).map(([x,z,yaw])=>({x,z,yaw,hw:.98,hh:.3,hl:.26}))]
-  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group,props.group,signs.group,malecon.group)
+  const skyLife=buildSkyLife(terrain.edge,index.parks,terrain.groundY)
+  scene.add(terrain.group,landmarks.group,buildings.group,vegetation.group,parked.group,parks.group,props.group,signs.group,malecon.group,skyLife.group)
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)
@@ -96,7 +98,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   })
   // One game minute every two seconds (a day lasts 48 minutes); afternoon start for warm, raking light.
   let hour=14.5,chunkTick=1,timeScale=1/120,scale=1,frames=0,window_=0,frameNo=0
-  const clear=new Color('#b9cfe2'),grey=new Color('#c2c5c4'),dusk=new Color('#e0b48e'),nightFog=new Color('#2f2c33')
+  const clear=new Color('#b9cfe2'),grey=new Color('#c2c5c4'),dusk=new Color('#e0b48e'),nightFog=new Color('#3a2f2a')
   const hemiDay=new Color('#a9c8ef'),hemiGrey=new Color('#c4ccd2'),hemiNight=new Color('#9a7b62')
   const direction=new Vector3(),focus=new Vector3(),tmp=new Color()
   function resize() {
@@ -145,13 +147,15 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     // Shadows refresh every other frame; the box follows the camera so the lag is invisible.
     frameNo++
     if(sun.castShadow){sun.shadow.autoUpdate=false;sun.shadow.needsUpdate=frameNo%2===0}
-    hour=(hour+Math.max(0,dt)*timeScale)%24;chunkTick+=dt
+    hour=(hour+Math.max(0,dt)*timeScale)%24;chunkTick+=Math.max(0,dt)
     sunDirection(hour,direction)
     const up=direction.y
     const daylight=smooth(-.1,.16,up), night=1-daylight
     const golden=daylight*(1-smooth(.05,.32,up))
     const cloud=cloudiness(hour,weather)
-    sky.position.copy(camera.position);sky.sunPosition.value.copy(direction);sky.visible=daylight>.02
+    sky.position.copy(camera.position);sky.sunPosition.value.copy(direction)
+    // Under the stratus deck the sky is one flat grey: the background (fog colour) carries it.
+    sky.visible=daylight>.02&&cloud<.6
     sky.cloudCoverage.value=.18+.75*cloud;sky.cloudDensity.value=.3+.55*cloud
     sky.turbidity.value=2.6+8*cloud;sky.rayleigh.value=1.7-1.2*cloud;sky.mieCoefficient.value=.004+.01*cloud
     // Sun below the horizon still lights the stratus deck from beneath at dusk.
@@ -165,28 +169,30 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     sun.color.setRGB(1,.96-.28*golden,.9-.48*golden)
     sun.shadow.intensity=1-.6*cloud
     // Sky fill: blue under a clear sky, neutral grey under the stratus; sodium-orange glow at night.
-    hemi.intensity=(.1+.34*daylight)*(1+.9*cloud*daylight)+.3*night
+    hemi.intensity=(.1+.34*daylight)*(1+.9*cloud*daylight)+.55*night
     hemi.color.copy(hemiDay).lerp(hemiGrey,cloud).lerp(hemiNight,night)
     scene.environmentIntensity=.03+daylight*(.26+.4*cloud)
     tmp.copy(clear).lerp(grey,cloud).lerp(dusk,golden*(1-.5*cloud)).lerp(nightFog,night)
     fog.color.copy(tmp)
     fog.density=.0011+.0012*cloud+.0006*night+(drizzle?.0014:0)+.0007*Math.max(0,1-Math.abs(terrain.edge(camera.position.x)-camera.position.z)/350)
     ;(scene.background as Color).copy(fog.color)
-    renderer.toneMappingExposure=1.02+.1*night
+    renderer.toneMappingExposure=1.02+.5*night
     foliageDay.value=daylight*(1-.4*cloud)
     landmarks.update(dt,camera.position,night)
     terrain.update(night);vehicleNight.value=night
     if(chunkTick>.26){
       chunkTick=0;buildings.update(camera.position,profiles[quality][1],night);vegetation.update(camera.position,quality==='Bajo'?150:quality==='Medio'?210:280);parked.update(camera.position,quality==='Bajo'?140:200);signs.update(camera.position)
       const near=terrain.lamps.map(p=>({p,d:(p[0]-camera.position.x)**2+(p[1]-camera.position.z)**2})).sort((a,b)=>a.d-b.d)
-      lights.forEach((l,i)=>{l.visible=night>.05&&quality!=='Bajo'&&Boolean(near[i])&&near[i].d<5000
-        if(l.visible){l.position.set(near[i].p[0],6.6,near[i].p[1]);l.intensity=night*90}})
+      // A constant light count all night: toggling lights one by one would recompile every shader.
+      lights.forEach((l,i)=>{l.visible=night>.05&&quality!=='Bajo'
+        const lamp=near[i]&&near[i].d<5000?near[i]:undefined
+        if(l.visible){l.intensity=lamp?night*90:0;if(lamp)l.position.set(lamp.p[0],6.6,lamp.p[1])}})
     }
     if(effects)effects.render()
     else renderer.render(scene,camera)
   }
   if(WEATHERS.includes(new URLSearchParams(location.search).get('clima') as Weather))setWeather(new URLSearchParams(location.search).get('clima') as Weather)
-  return {scene,camera,index,edge:terrain.edge,coast:terrain.coast,groundY:terrain.groundY,signs:allSigns,obstacles,collision,parkedCars:parked,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
+  return {scene,camera,index,skyLife,edge:terrain.edge,coast:terrain.coast,groundY:terrain.groundY,signs:allSigns,obstacles,collision,parkedCars:parked,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
     setWeather,getWeather:()=>weather,
     setTimeScale:(s:number)=>{timeScale=s},sun:direction,dispose:()=>{
     disposed=true;observer.disconnect();buildings.dispose();env?.dispose();asphalt.dispose();effects?.dispose();renderer.dispose()
