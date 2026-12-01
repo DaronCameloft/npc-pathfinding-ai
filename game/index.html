@@ -15,11 +15,13 @@
 <div class="footer"><span>1ACC0184 &nbsp;/&nbsp; COMPLEJIDAD ALGORÍTMICA</span><span>© OpenStreetMap contributors (ODbL)</span></div>
 <aside id="status"><i></i><span id="engine" role="status">Despertando el motor…</span><button id="retry" hidden>Reintentar</button></aside>
 <section id="hud" hidden>
-<div class="hud-where"><span id="clock"></span><b id="place">Parque Kennedy</b></div>
+<div class="hud-where"><div class="hud-time"><span id="clock"></span><span id="weather"></span></div><b id="street">Parque Kennedy</b><span id="place">Miraflores</span></div>
 <div class="hud-gear"><span id="equipment"></span><span id="wanted" aria-label="Nivel de búsqueda"></span></div>
-<div class="hud-map"><div id="speedo" hidden><b id="speed">0</b><small>km/h</small><span id="vehicle"></span><span id="radio"></span></div><canvas id="radar" width="440" height="440" aria-label="Minimapa"></canvas><meter id="health" min="0" max="100" value="100" hidden></meter><meter id="armor" min="0" max="100" value="40" hidden></meter></div>
+<div id="gps" hidden><i id="gps-arrow" aria-hidden="true"></i><span><small>DESTINO</small><b id="gps-name"></b></span><em id="gps-dist"></em></div>
+<div class="hud-map"><div id="speedo" hidden><div class="sp-read"><b id="speed">0</b><span><i id="gearbox">N</i><small>km/h</small></span></div><div id="revs"><u></u></div><span id="vehicle"></span><span id="radio"></span></div><canvas id="radar" width="440" height="440" aria-label="Minimapa"></canvas><meter id="health" min="0" max="100" value="100" hidden></meter><meter id="armor" min="0" max="100" value="40" hidden></meter></div>
 <div id="crosshair" hidden></div>
-<div id="hint"></div><div class="hudtools"><button data-dialog="activities">Actividades <kbd>Tab</kbd></button><button id="toggle-lab">Laboratorio <kbd>F3</kbd></button></div></section>
+<div id="hint"></div><div class="hudtools"><button id="open-map">Mapa <kbd>M</kbd></button><button data-dialog="activities">Actividades <kbd>Tab</kbd></button><button id="toggle-lab">Laboratorio <kbd>F3</kbd></button></div></section>
+<section id="worldmap" hidden></section>
 <aside id="lab" hidden><p class="eyebrow">NAVEGACIÓN NPC</p><h2>Laboratorio</h2><div id="traffic-stats"></div><div class="legend"><span>Ruta</span><span>Inicio</span><span>Expandido</span><span>Frontera</span></div><p id="lab-info">Apunta a un peatón o una patrulla y pulsa F4.</p><div id="lab-runs"></div><p id="replan"></p></aside>
 <div id="toast" aria-live="polite"></div><div id="objective" hidden></div>
 <dialog id="dialog"><button id="close" aria-label="Cerrar">×</button><div id="dialog-body"></div></dialog>

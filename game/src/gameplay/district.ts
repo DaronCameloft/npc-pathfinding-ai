@@ -99,14 +99,18 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
     life.setNight(view.getHour()<6||view.getHour()>18.3)
     if(active)residents.update(dt,[life.position.x,life.position.z])
     life.update(dt);crowd!.update(dt,life.position,view.camera.position);overlay.update(dt,residents.featured)
-    uiTime+=dt;if(uiTime<.25)return
+    uiTime+=dt;if(uiTime<.1)return
     uiTime=0;lastPosition=[life.position.x,life.position.z]
     const h=view.getHour(),s=life.status
-    get('clock').textContent=String(Math.floor(h)).padStart(2,'0')+':'+String(Math.floor((h%1)*60)).padStart(2,'0')+'  ·  MIRAFLORES'
+    get('clock').textContent=String(Math.floor(h)).padStart(2,'0')+':'+String(Math.floor((h%1)*60)).padStart(2,'0')
     ;(get('health') as HTMLMeterElement).value=s.health;(get('armor') as HTMLMeterElement).value=s.armor
     get('equipment').textContent=s.vehicle?'':s.weapon
     get('speedo').hidden=!s.vehicle
-    if(s.vehicle){get('speed').textContent=String(s.speed);get('vehicle').textContent=s.vehicle;get('radio').textContent=s.radio?'♪ '+s.radio:''}
+    if(s.vehicle){
+      get('speed').textContent=String(s.speed);get('vehicle').textContent=s.vehicle;get('radio').textContent=s.radio&&s.radio!=='Apagada'?'♪ '+s.radio:''
+      const gear=get('gearbox');gear.textContent=s.gear;gear.classList.toggle('reverse',s.gear==='R')
+      get('revs').style.setProperty('--r',s.revs.toFixed(2))
+    }
     get('wanted').innerHTML=residents.wanted?Array.from({length:5},(_,i)=>'<i class="'+(i<residents.wanted?'on':'')+'"></i>').join(''):''
     get('crosshair').hidden=free||Boolean(s.vehicle)||s.weapon==='Puños'
     const hint=free?'Cámara libre · WASD / Q / E · V para volver':s.interaction

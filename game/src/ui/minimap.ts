@@ -1,90 +1,88 @@
-import type { CityIndex } from '../world/city-index'
-import { GRID, type Point } from '../world/geography'
+import type { Point } from '../world/geography'
+import type { Cartography } from './cartography'
 
-type Mass = [number, number, number, number, number, number, number, number]
+export interface Overlay { route?: Point[]; destination?: Point; direct?: boolean; places?: { p: Point; glyph: string }[] }
 
 /**
- * Heading-up circular minimap. The district is painted once into an offscreen canvas
- * (1 px = 1 m); every frame only a rotated, clipped blit plus the rings are drawn.
+ * Heading-up circular minimap: a rotated, clipped blit of the district art, the GPS route, the
+ * destination (clamped to the rim when off-screen) and health / armour arcs around the bezel.
  */
 export class Minimap {
-  private map = document.createElement('canvas')
   private ctx: CanvasRenderingContext2D
-  private readonly x0 = GRID.west - 400
-  private readonly z0 = GRID.north - 200
-  private marker?: Point
+  private pulse = 0
 
-  constructor(private canvas: HTMLCanvasElement, index: CityIndex, private edge: (x: number) => number) {
+  constructor(private canvas: HTMLCanvasElement, private art: Cartography) {
     this.ctx = canvas.getContext('2d')!
-    const w = GRID.width * GRID.cellSize + 800, h = GRID.height * GRID.cellSize + 900
-    this.map.width = w; this.map.height = h
-    const g = this.map.getContext('2d')!
-    g.fillStyle = '#20262b'; g.fillRect(0, 0, w, h)
-    g.translate(-this.x0, -this.z0)
-    // Sea below the cliff.
-    g.fillStyle = '#16323c'; g.beginPath(); g.moveTo(this.x0, this.z0 + h)
-    for (let x = this.x0; x <= this.x0 + w; x += 20) g.lineTo(x, edge(x) + 4)
-    g.lineTo(this.x0 + w, this.z0 + h); g.closePath(); g.fill()
-    const path = (p: Point[]) => { g.beginPath(); p.forEach(([x, z], i) => i ? g.lineTo(x, z) : g.moveTo(x, z)) }
-    g.fillStyle = '#2c4434'
-    for (const park of index.parks) { path(park); g.closePath(); g.fill() }
-    g.fillStyle = '#343c43'
-    for (const chunk of index.chunks as unknown as { masses?: Mass[] }[]) for (const [cx, cz, bw, bd, , , yaw] of chunk.masses ?? []) {
-      g.save(); g.translate(cx, cz); g.rotate(yaw); g.fillRect(-bw / 2, -bd / 2, bw, bd); g.restore()
-    }
-    g.lineCap = 'round'; g.lineJoin = 'round'
-    for (const pass of [0, 1]) for (const road of index.roads) {
-      if (!road.drive) { if (pass) { g.strokeStyle = '#4b5550'; g.lineWidth = 1.6; path(road.points); g.stroke() } continue }
-      const major = /^(trunk|primary|secondary)/.test(road.kind)
-      g.strokeStyle = pass ? (major ? '#d9c9a3' : '#8d949a') : '#14181b'
-      g.lineWidth = road.width + (pass ? 0 : 3)
-      path(road.points); g.stroke()
-    }
   }
 
-  setMarker(p?: Point) { this.marker = p }
-
   /** heading: camera yaw (radians, 0 = looking north). health/armor in [0,1]. */
-  draw(x: number, z: number, heading: number, health: number, armor: number, zoom = 1) {
-    const c = this.ctx, s = this.canvas.width, r = s / 2 - 14
+  draw(x: number, z: number, heading: number, health: number, armor: number, zoom = 1, overlay: Overlay = {}) {
+    const c = this.ctx, s = this.canvas.width, r = s / 2 - 16, k = zoom * 1.1
+    this.pulse = (this.pulse + .04) % (Math.PI * 2)
     c.clearRect(0, 0, s, s)
     c.save(); c.translate(s / 2, s / 2)
+    // Bezel.
+    c.fillStyle = '#0c1013e6'; c.beginPath(); c.arc(0, 0, r + 12, 0, Math.PI * 2); c.fill()
     c.save(); c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.clip()
-    c.rotate(heading); c.scale(zoom * 1.1, zoom * 1.1)
-    c.drawImage(this.map, -(x - this.x0), -(z - this.z0))
-    if (this.marker) {
-      c.fillStyle = '#f2a541'; c.beginPath(); c.arc(this.marker[0] - x, this.marker[1] - z, 9 / zoom, 0, Math.PI * 2); c.fill()
+    c.rotate(heading); c.scale(k, k)
+    c.drawImage(this.art.canvas, -(x - this.art.x0), -(z - this.art.z0))
+    const route = overlay.route
+    if (route && route.length > 1) {
+      c.lineCap = 'round'; c.lineJoin = 'round'
+      c.beginPath(); route.forEach(([px, pz], i) => i ? c.lineTo(px - x, pz - z) : c.moveTo(px - x, pz - z))
+      c.strokeStyle = '#120c03'; c.lineWidth = 11 / k; c.stroke()
+      c.strokeStyle = '#ffb347'; c.lineWidth = 6.5 / k; c.stroke()
+    } else if (overlay.destination && overlay.direct) {
+      c.setLineDash([8 / k, 8 / k]); c.strokeStyle = '#ffb347'; c.lineWidth = 4 / k
+      c.beginPath(); c.moveTo(0, 0); c.lineTo(overlay.destination[0] - x, overlay.destination[1] - z); c.stroke(); c.setLineDash([])
+    }
+    for (const place of overlay.places ?? []) {
+      const dx = place.p[0] - x, dz = place.p[1] - z
+      if (Math.abs(dx) * k > r || Math.abs(dz) * k > r) continue
+      c.save(); c.translate(dx, dz); c.rotate(-heading); c.scale(1 / k, 1 / k)
+      c.fillStyle = '#0c1013'; c.beginPath(); c.arc(0, 0, 11, 0, Math.PI * 2); c.fill()
+      c.fillStyle = '#e9e1cf'; c.font = '700 13px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'
+      c.fillText(place.glyph, 0, 1); c.restore()
     }
     c.restore()
     // Vignette towards the rim.
-    const fade = c.createRadialGradient(0, 0, r * .55, 0, 0, r)
-    fade.addColorStop(0, '#0000'); fade.addColorStop(1, '#000a')
+    const fade = c.createRadialGradient(0, 0, r * .6, 0, 0, r)
+    fade.addColorStop(0, '#0000'); fade.addColorStop(1, '#0009')
     c.fillStyle = fade; c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill()
-    // Off-screen marker clamped to the rim.
-    if (this.marker) {
-      const dx = this.marker[0] - x, dz = this.marker[1] - z, d = Math.hypot(dx, dz) * zoom * 1.1
-      if (d > r - 8) {
-        const a = Math.atan2(dz, dx) + heading
-        c.fillStyle = '#f2a541'; c.beginPath(); c.arc(Math.cos(a) * (r - 8), Math.sin(a) * (r - 8), 6, 0, Math.PI * 2); c.fill()
+    // Destination: pin inside, or a marker on the rim pointing at it.
+    if (overlay.destination) {
+      const dx = overlay.destination[0] - x, dz = overlay.destination[1] - z
+      const a = Math.atan2(dz, dx) + heading, d = Math.hypot(dx, dz) * k
+      const inside = d < r - 14, rr = inside ? d : r - 10
+      const px = Math.cos(a) * rr, py = Math.sin(a) * rr
+      c.fillStyle = '#ffb347'; c.strokeStyle = '#120c03'; c.lineWidth = 2.5
+      if (inside) {
+        c.globalAlpha = .35 + .25 * Math.sin(this.pulse); c.beginPath(); c.arc(px, py, 15, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1
+        c.beginPath(); c.moveTo(px, py + 2); c.arc(px, py - 11, 8, Math.PI * .8, Math.PI * .2); c.closePath(); c.stroke(); c.fill()
+        c.fillStyle = '#120c03'; c.beginPath(); c.arc(px, py - 11, 3, 0, Math.PI * 2); c.fill()
+      } else {
+        c.save(); c.translate(px, py); c.rotate(a + Math.PI / 2)
+        c.beginPath(); c.moveTo(0, -11); c.lineTo(9, 7); c.lineTo(-9, 7); c.closePath(); c.stroke(); c.fill(); c.restore()
       }
     }
     // Player arrow (always points up: the map rotates).
-    c.fillStyle = '#fff'; c.strokeStyle = '#000a'; c.lineWidth = 2
-    c.beginPath(); c.moveTo(0, -11); c.lineTo(8, 9); c.lineTo(0, 4); c.lineTo(-8, 9); c.closePath(); c.stroke(); c.fill()
-    // Rings: health (left arc, coral) and armour (right arc, blue-grey) around a thin bezel.
+    c.fillStyle = '#fff'; c.strokeStyle = '#000b'; c.lineWidth = 2.5
+    c.beginPath(); c.moveTo(0, -12); c.lineTo(9, 10); c.lineTo(0, 5); c.lineTo(-9, 10); c.closePath(); c.stroke(); c.fill()
+    // Rings: health (left arc) and armour (right arc) around the bezel.
     c.lineCap = 'round'
     const arc = (from: number, to: number, value: number, color: string) => {
-      c.strokeStyle = '#ffffff1c'; c.lineWidth = 6; c.beginPath(); c.arc(0, 0, r + 7, from, to); c.stroke()
+      c.strokeStyle = '#ffffff1a'; c.lineWidth = 6; c.beginPath(); c.arc(0, 0, r + 6, from, to); c.stroke()
       if (value <= 0) return
-      c.strokeStyle = color; c.beginPath(); c.arc(0, 0, r + 7, to - (to - from) * value, to); c.stroke()
+      c.strokeStyle = color; c.beginPath(); c.arc(0, 0, r + 6, to - (to - from) * value, to); c.stroke()
     }
-    arc(Math.PI * .62, Math.PI * 1.38, Math.max(0, Math.min(1, health)), health < .3 ? '#ff5d4f' : '#ef8f74')
-    arc(Math.PI * 1.62, Math.PI * 2.38, Math.max(0, Math.min(1, armor)), '#8fb4d6')
-    c.strokeStyle = '#ffffff40'; c.lineWidth = 1.5; c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke()
-    // North tick on the rim.
+    arc(Math.PI * .6, Math.PI * 1.4, Math.max(0, Math.min(1, health)), health < .3 ? '#ff5d4f' : '#7fd48a')
+    arc(Math.PI * 1.6, Math.PI * 2.4, Math.max(0, Math.min(1, armor)), '#79b4ec')
+    c.strokeStyle = '#ffffff33'; c.lineWidth = 1.5; c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke()
+    // North on the rim.
     const n = -Math.PI / 2 + heading
-    c.fillStyle = '#f2a541'; c.font = '700 13px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'
-    c.fillText('N', Math.cos(n) * (r - 13), Math.sin(n) * (r - 13))
+    c.fillStyle = '#0c1013'; c.beginPath(); c.arc(Math.cos(n) * (r + 2), Math.sin(n) * (r + 2), 12, 0, Math.PI * 2); c.fill()
+    c.fillStyle = '#ffb347'; c.font = '800 14px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'
+    c.fillText('N', Math.cos(n) * (r + 2), Math.sin(n) * (r + 2) + 1)
     c.restore()
   }
 }

@@ -4,35 +4,3 @@ dialog,#lab{color:var(--paper);background:var(--ink);border:1px solid #75806e;bo
 .photo> :not(#world):not(script){display:none!important}
 .streetmap{position:absolute;bottom:12vh;left:3vw;background:#21382e;border:1px solid #75806e;width:clamp(112px,12vw,185px)}.streetmap canvas{display:block;width:100%}.streetmap small{position:absolute;top:3px;right:5px;font-size:.7rem;background:#14221de6;padding:1px 4px}.settings~details{margin-top:.7rem}.settings~details summary{cursor:pointer}
 
-/* --- HUD · Lima Nocturna ------------------------------------------------------------------ */
-body.playing .footer,body.playing #status,body.playing .identity{display:none}
-#hud{font-family:system-ui,'Segoe UI Variable','Segoe UI',sans-serif;text-shadow:0 1px 2px #000c,0 0 12px #0008;font-variant-numeric:tabular-nums}
-.hud-where{position:absolute;left:2.6vw;top:3.2vh;display:grid;gap:.15rem}
-.hud-where #clock{font-size:.78rem;letter-spacing:.22em;font-weight:600;color:#f2a541}
-.hud-where b{font-weight:300;font-size:clamp(1.3rem,1.9vw,2rem);letter-spacing:-.01em;color:#fff}
-.hud-gear{position:absolute;right:2.6vw;top:3.2vh;display:grid;justify-items:end;gap:.45rem}
-#equipment{font-size:.95rem;font-weight:600;letter-spacing:.04em;color:#fff;padding:.32rem .7rem;border-radius:999px;background:#0b0f12a6;backdrop-filter:blur(6px);border:1px solid #ffffff22;text-shadow:none}
-#wanted{display:flex;gap:.3rem;font-size:0}
-#wanted i{width:.85rem;height:.85rem;border-radius:50%;background:#ffffff26;border:1px solid #ffffff50}
-#wanted i.on{background:#ff5d4f;border-color:#ffb3ab;box-shadow:0 0 10px #ff5d4f;animation:siren .9s infinite alternate}
-#wanted i.on:nth-child(even){animation-delay:.45s;background:#4f8dff;border-color:#b3ccff;box-shadow:0 0 10px #4f8dff}
-@keyframes siren{to{opacity:.35}}
-.hud-map{position:absolute;right:2.2vw;bottom:3vh;width:clamp(150px,15vw,220px);display:grid;justify-items:end}
-.hud-map canvas{width:100%;height:auto;filter:drop-shadow(0 6px 18px #0009)}
-#speedo{display:grid;grid-template-columns:auto auto;align-items:baseline;justify-content:end;column-gap:.35rem;margin-bottom:.2rem}
-#speedo[hidden]{display:none}
-#speedo b{font-size:clamp(2.4rem,3.6vw,3.6rem);font-weight:250;line-height:.9;color:#fff}
-#speedo small{font-size:.78rem;letter-spacing:.14em;color:#f2a541;font-weight:600}
-#speedo span{grid-column:1/-1;text-align:right;font-size:.78rem;color:#e7e3da;letter-spacing:.06em}
-#crosshair{position:fixed;left:50%;top:50%;width:22px;height:22px;transform:translate(-50%,-50%);pointer-events:none}
-#crosshair::before,#crosshair::after{content:'';position:absolute;background:#fff;box-shadow:0 0 3px #000}
-#crosshair::before{left:10px;top:0;width:2px;height:22px;clip-path:polygon(0 0,100% 0,100% 35%,0 35%,0 65%,100% 65%,100% 100%,0 100%)}
-#crosshair::after{top:10px;left:0;height:2px;width:22px;clip-path:polygon(0 0,35% 0,35% 100%,0 100%,0 0,65% 0,100% 0,100% 100%,65% 100%)}
-#hint{bottom:8vh;background:#0b0f12b8;backdrop-filter:blur(6px);border:1px solid #ffffff22;border-radius:999px;color:#fff;font:500 .92rem system-ui,sans-serif;padding:.5rem 1.05rem;text-shadow:none}
-#hint kbd,#objective kbd{background:#f2a541;color:#111;border:0;font-weight:700;padding:.08rem .42rem;margin:0 .4rem 0 0}
-#toast{top:11vh;bottom:auto;background:#0b0f12c4;backdrop-filter:blur(6px);border-left:3px solid #f2a541;border-radius:4px;font:500 .9rem system-ui,sans-serif;color:#fff}
-#objective{top:3.4vh;background:transparent;font:600 .95rem system-ui,sans-serif;letter-spacing:.03em;color:#fff;text-shadow:0 1px 3px #000}
-#hud .hudtools{left:2.6vw;right:auto;bottom:3vh;opacity:.72}
-#hud .hudtools button{background:#0b0f12a6;border:1px solid #ffffff22;border-radius:999px;font:500 .78rem system-ui,sans-serif;padding:.4rem .75rem;text-shadow:none}
-#hud .hudtools button:hover{opacity:1;background:#0b0f12e0}
-body.playing #open-menu{display:none}

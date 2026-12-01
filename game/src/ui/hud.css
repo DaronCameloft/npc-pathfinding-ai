@@ -1,0 +1,79 @@
+/* --- HUD · Lima Nocturna ------------------------------------------------------------------ */
+body.playing .footer,body.playing #status,body.playing .identity{display:none}
+#hud{--accent:#ffb347;--glass:#0b0f12b0;font-family:system-ui,'Segoe UI Variable','Segoe UI',sans-serif;text-shadow:0 1px 2px #000c,0 0 14px #0007;font-variant-numeric:tabular-nums}
+.hud-where{position:absolute;left:2.4vw;top:3vh;display:grid;gap:.1rem;max-width:40vw}
+.hud-time{display:flex;gap:.7rem;align-items:center;font-size:.76rem;letter-spacing:.2em;font-weight:650;color:var(--accent)}
+#weather{letter-spacing:.06em;color:#e9e1cf;font-weight:500}
+#street{font-weight:650;font-size:clamp(1.35rem,2.1vw,2.2rem);letter-spacing:-.015em;color:#fff;line-height:1.08}
+#place{font-size:.74rem;letter-spacing:.22em;text-transform:uppercase;color:#d8d2c3;font-weight:600}
+.hud-gear{position:absolute;right:2.4vw;top:3vh;display:grid;justify-items:end;gap:.45rem}
+#equipment{font-size:.92rem;font-weight:650;letter-spacing:.04em;color:#fff;padding:.32rem .75rem;border-radius:999px;background:var(--glass);backdrop-filter:blur(8px);border:1px solid #ffffff24;text-shadow:none}
+#wanted{display:flex;gap:.3rem;font-size:0}
+#wanted i{width:.85rem;height:.85rem;border-radius:50%;background:#ffffff26;border:1px solid #ffffff50}
+#wanted i.on{background:#ff5d4f;border-color:#ffb3ab;box-shadow:0 0 10px #ff5d4f;animation:siren .9s infinite alternate}
+#wanted i.on:nth-child(even){animation-delay:.45s;background:#4f8dff;border-color:#b3ccff;box-shadow:0 0 10px #4f8dff}
+@keyframes siren{to{opacity:.35}}
+#gps{position:absolute;left:50%;top:3vh;transform:translateX(-50%);display:flex;align-items:center;gap:.8rem;padding:.45rem 1.1rem .45rem .5rem;border-radius:999px;background:var(--glass);backdrop-filter:blur(8px);border:1px solid #ffb34755;text-shadow:none;max-width:46vw}
+#gps-arrow{width:2.1rem;height:2.1rem;border-radius:50%;background:var(--accent);flex:none;display:grid;place-items:center}
+#gps-arrow::before{content:"";width:0;height:0;border-left:.42rem solid transparent;border-right:.42rem solid transparent;border-bottom:.78rem solid #120c03;transform:translateY(-1px)}
+#gps span{display:grid;min-width:0}
+#gps small{font-size:.62rem;letter-spacing:.2em;color:var(--accent);font-weight:700}
+#gps b{font-weight:650;font-size:.98rem;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gps em{font-style:normal;font-weight:700;color:#fff;font-size:1.05rem;white-space:nowrap}
+.hud-map{position:absolute;right:2vw;bottom:2.6vh;width:clamp(170px,16vw,240px);display:grid;justify-items:end}
+.hud-map canvas{width:100%;height:auto;filter:drop-shadow(0 8px 22px #000a)}
+#speedo{display:grid;justify-items:end;margin-bottom:.2rem;gap:.2rem}
+#speedo[hidden]{display:none}
+.sp-read{display:flex;align-items:flex-end;gap:.45rem}
+.sp-read b{font-size:clamp(2.6rem,3.8vw,3.9rem);font-weight:300;line-height:.82;color:#fff;letter-spacing:-.03em}
+.sp-read span{display:grid;justify-items:start;gap:.22rem}
+#gearbox{font-style:normal;font-weight:800;font-size:.95rem;min-width:1.55rem;text-align:center;padding:.06rem .3rem;border-radius:4px;background:var(--accent);color:#120c03;text-shadow:none}
+#gearbox.reverse{background:#ff6b5e;color:#fff}
+.sp-read small{font-size:.7rem;letter-spacing:.16em;color:#e9e1cf;font-weight:650}
+#revs{width:9.5rem;height:.32rem;border-radius:99px;background:#ffffff26;overflow:hidden}
+#revs u{display:block;height:100%;width:calc(var(--r,0) * 100%);background:linear-gradient(90deg,#ffd38a,#ffb347 65%,#ff5d4f);border-radius:inherit}
+#speedo>span{font-size:.74rem;color:#e7e3da;letter-spacing:.06em}
+#speedo>span:empty{display:none}
+#crosshair{position:fixed;left:50%;top:50%;width:22px;height:22px;transform:translate(-50%,-50%);pointer-events:none}
+#crosshair::before,#crosshair::after{content:"";position:absolute;background:#fff;box-shadow:0 0 3px #000}
+#crosshair::before{left:10px;top:0;width:2px;height:22px;clip-path:polygon(0 0,100% 0,100% 35%,0 35%,0 65%,100% 65%,100% 100%,0 100%)}
+#crosshair::after{top:10px;left:0;height:2px;width:22px;clip-path:polygon(0 0,35% 0,35% 100%,0 100%,0 0,65% 0,100% 0,100% 100%,65% 100%)}
+#hint{bottom:8vh;background:#0b0f12b8;backdrop-filter:blur(8px);border:1px solid #ffffff22;border-radius:999px;color:#fff;font:500 .92rem system-ui,sans-serif;padding:.5rem 1.05rem;text-shadow:none}
+#hint kbd,#objective kbd{background:#ffb347;color:#111;border:0;font-weight:700;padding:.08rem .42rem;margin:0 .4rem 0 0}
+#toast{top:12vh;bottom:auto;background:#0b0f12c8;backdrop-filter:blur(8px);border-left:3px solid #ffb347;border-radius:4px;font:500 .92rem system-ui,sans-serif;color:#fff}
+#objective{top:11vh;background:transparent;font:600 .95rem system-ui,sans-serif;letter-spacing:.03em;color:#fff;text-shadow:0 1px 3px #000}
+#hud .hudtools{left:2.4vw;right:auto;bottom:2.6vh;opacity:.78}
+#hud .hudtools button{background:#0b0f12a6;border:1px solid #ffffff22;border-radius:999px;font:500 .78rem system-ui,sans-serif;padding:.4rem .75rem;text-shadow:none}
+#hud .hudtools button:hover{opacity:1;background:#0b0f12e0}
+body.playing #open-menu{display:none}
+body.mapping #hud,body.mapping #toast,body.mapping #objective{display:none!important}
+
+/* --- Mapa del distrito ---------------------------------------------------------------------- */
+#worldmap{position:fixed;inset:0;z-index:20;background:#0b0f12;font-family:system-ui,'Segoe UI',sans-serif;color:#f3ecdd}
+.wm-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.wm-panel{position:absolute;left:2.4vw;top:3.5vh;width:min(360px,88vw);max-height:90vh;overflow:auto;padding:1.1rem 1.1rem 1rem;background:#0b0f12d9;backdrop-filter:blur(10px);border:1px solid #ffffff1f;border-radius:10px;box-shadow:0 14px 40px #0008}
+.wm-eyebrow{margin:0;font-size:.68rem;letter-spacing:.22em;font-weight:700;color:#ffb347}
+.wm-panel h2{margin:.25rem 0 .8rem;font:650 1.45rem/1.15 system-ui,sans-serif;letter-spacing:-.02em}
+.wm-search{width:100%;padding:.65rem .8rem;border-radius:8px;border:1px solid #ffffff2e;background:#ffffff10;color:#fff;outline:0}
+.wm-search:focus{border-color:#ffb347;background:#ffffff18}
+.wm-results{list-style:none;margin:.6rem 0 0;padding:0;display:grid;gap:.15rem}
+.wm-results button{width:100%;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:.65rem;padding:.45rem .5rem;border-radius:7px;text-align:left}
+.wm-results button:hover,.wm-results button:focus-visible{background:#ffffff14;outline:0}
+.wm-results i{width:.7rem;height:.7rem;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px #0b0f12,0 0 0 3px #ffffff30}
+.wm-results span{display:grid;min-width:0}
+.wm-results b{font-weight:600;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wm-results small{font-size:.72rem;color:#b9b3a6}
+.wm-results em{font-style:normal;font-size:.78rem;color:#d8d2c3;font-variant-numeric:tabular-nums}
+.wm-empty{padding:.6rem .5rem;color:#b9b3a6;font-size:.85rem}
+.wm-route{margin-top:.8rem;padding:.75rem .8rem;border-radius:8px;background:#ffb34712;border:1px solid #ffb34740;display:grid;gap:.15rem}
+.wm-route small{font-size:.64rem;letter-spacing:.2em;color:#ffb347;font-weight:700}
+.wm-route b{font-size:1rem}
+.wm-route span{font-size:.78rem;color:#d8d2c3}
+.wm-help{margin:.8rem 0 0;font-size:.74rem;line-height:1.5;color:#b9b3a6}
+.wm-help b{color:#f3ecdd;font-weight:600}
+.wm-zoom{position:absolute;right:2.4vw;bottom:5vh;display:grid;gap:.4rem}
+.wm-zoom button{width:2.6rem;height:2.6rem;border-radius:8px;background:#0b0f12d9;border:1px solid #ffffff26;font-size:1.25rem;font-weight:600}
+.wm-zoom button:hover{border-color:#ffb347}
+.wm-legend{position:absolute;left:50%;bottom:3vh;transform:translateX(-50%);display:flex;gap:1.1rem;padding:.5rem .9rem;border-radius:999px;background:#0b0f12c8;border:1px solid #ffffff1c;font-size:.74rem;color:#d8d2c3;white-space:nowrap}
+.wm-legend span::before{content:"";display:inline-block;width:.8rem;height:.32rem;border-radius:2px;background:var(--c);margin-right:.4rem;vertical-align:middle}
+@media(max-width:720px){.wm-panel{top:auto;bottom:2vh;max-height:46vh}.wm-legend{display:none}#gps{max-width:80vw}}
