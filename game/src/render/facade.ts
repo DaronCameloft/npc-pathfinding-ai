@@ -10,8 +10,8 @@ import {
 type N = any
 
 /** Miraflores palette: painted concrete in whites, creams and greys, some caravista brick and ochre. */
-export const WALLS = ['#e6e1d6', '#d6ccbb', '#b9bcba', '#dfcfae', '#a85f47', '#cbc2b3', '#e4d6b6', '#9ba2a4']
-const SIGNS = ['#3a3d40', '#8a7f6e', '#2f3a33', '#5a4f45', '#c9c2b3', '#46413b', '#6d6a63', '#2b2b2b']
+export const WALLS = ['#f2efe7', '#ecdcbc', '#cdd1d2', '#efd3a0', '#c0673f', '#e8e2d6', '#f0d27e', '#a6bac4']
+const SIGNS = ['#2c3e50', '#b03a2e', '#1e6b4f', '#d68a1a', '#e8e2d2', '#5b3a76', '#1f5d8a', '#2b2b2b']
 
 const night: N = uniform(0)
 
@@ -30,11 +30,11 @@ interface Facade { style: N; seed: N; shop: N; ground: N; surface: N; kind: N; f
 /** Shared shading for building surfaces. Returns colour, roughness, metalness and emission. */
 function shade(f: Facade) {
   const { style, seed, shop, ground, surface, kind, floorH, u, v } = f
-  const wall = wallColors.element(int(style)).mul(seed.mul(.14).add(.72))
+  const wall = wallColors.element(int(style)).mul(seed.mul(.12).add(.86))
   // Weathering: large blotches plus streaks below sills (Lima's drizzle and dust).
   const blot = noise2(vec2(u.add(seed.mul(53)), v.mul(1.9)), .18, 0)
   const streak = noise2(vec2(u.add(seed.mul(11)), v.mul(.045)), 2.7, 1)
-  const grime = blot.mul(.09).add(streak.mul(.06)).add(smoothstep(1.4, 0, v).mul(.12))
+  const grime = blot.mul(.07).add(streak.mul(.05)).add(smoothstep(1.4, 0, v).mul(.14))
   const dirty = wall.mul(float(1).sub(grime))
 
   // --- Upper floors ----------------------------------------------------------------------

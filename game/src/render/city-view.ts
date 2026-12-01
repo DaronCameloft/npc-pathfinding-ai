@@ -1,10 +1,10 @@
-import { AgXToneMapping, Color, DirectionalLight, FogExp2, HemisphereLight, PMREMGenerator, PerspectiveCamera, PointLight, Scene, Vector3, WebGPURenderer } from 'three/webgpu'
+import { ACESFilmicToneMapping, AgXToneMapping, Color, NeutralToneMapping, DirectionalLight, FogExp2, HemisphereLight, PMREMGenerator, PerspectiveCamera, PointLight, Scene, Vector3, WebGPURenderer } from 'three/webgpu'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import { loadCityIndex } from '../world/city-index'
 import { buildTerrain } from '../world/streets'
 import { buildLandmarks } from '../world/landmarks'
-import { buildVegetation } from '../world/vegetation'
+import { buildVegetation, foliageDay } from '../world/vegetation'
 import { buildParked } from '../world/parked'
 import { buildParks } from '../world/parks'
 import { Collision } from '../world/collision'
@@ -35,13 +35,23 @@ export function sunDirection(hour:number,out:Vector3){
   return out.set(east,up,-north).normalize()
 }
 const smooth=(a:number,b:number,x:number)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}
-/** Lima's coastal stratus: grey mornings, brighter afternoons, the deck closes again at dusk. */
-export function cloudiness(hour:number){return .82-.42*smooth(10.5,14.5,hour)+.3*smooth(16.5,19.5,hour)}
+export type Weather='Soleado'|'Nublado'|'Garúa'
+export const WEATHERS:Weather[]=['Soleado','Nublado','Garúa']
+/**
+ * Cloud cover in [0,1]. Sunny: Lima's summer, a few cumulus and some haze towards dusk. Overcast: the
+ * coastal stratus deck ("panza de burro"), a little thinner at midday. Drizzle: the deck plus garúa.
+ */
+export function cloudiness(hour:number,weather:Weather){
+  if(weather==='Soleado')return .14+.12*smooth(16.5,19,hour)
+  return (weather==='Garúa'?.97:.9)-.08*smooth(11,14,hour)*(1-smooth(15,18,hour))
+}
 
 export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='Medio') {
   const renderer=new WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance'})
   const [,index]=await Promise.all([renderer.init(),loadCityIndex(),loadVehicles(),loadPeople().catch(e=>console.warn('Personajes no disponibles',e))])
-  renderer.toneMapping=AgXToneMapping
+  // Khronos PBR Neutral keeps the albedo hues (AgX washed the greens and the painted walls out).
+  const tm=new URLSearchParams(location.search).get('tm')
+  renderer.toneMapping=tm==='agx'?AgXToneMapping:tm==='aces'?ACESFilmicToneMapping:NeutralToneMapping
   renderer.toneMappingExposure=1
   // Far plane at 1.1 km: past ~700 m the coastal haze hides everything anyway.
   const scene=new Scene(),camera=new PerspectiveCamera(58,1,.22,1100)
@@ -53,7 +63,7 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   sky.scale.setScalar(1000);sky.turbidity.value=8;sky.rayleigh.value=.5
   sky.mieCoefficient.value=.012;sky.mieDirectionalG.value=.82
   sky.cloudSpeed.value=.000004;sky.showSunDisc.value=0
-  const sun=new DirectionalLight('#fff3dc',3),hemi=new HemisphereLight('#c9d3d8','#8c8170',.35)
+  const sun=new DirectionalLight('#fff3dc',3),hemi=new HemisphereLight('#9fc3ef','#8a7a62',.35)
   sun.shadow.normalBias=.08;sun.shadow.bias=-.0002
   scene.add(sky,sun,sun.target,hemi)
   const terrain=buildTerrain(index),landmarks=buildLandmarks(index,terrain.edge),buildings=streamBuildings(index)
@@ -75,16 +85,19 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
   const lights=Array.from({length:6},(_,i)=>new PointLight(i%2?'#ffd2a0':'#ffe6c4',0,22,1.6))
   for(const light of lights)scene.add(light)
   const asphalt=dressAsphalt(terrain.asphalt,renderer)
-  let effects:ReturnType<typeof cityPostFX>|undefined, drizzle=false
+  let effects:ReturnType<typeof cityPostFX>|undefined, drizzle=false, weather:Weather='Soleado'
   function setDrizzle(on:boolean){drizzle=on;asphalt.drizzle(on);terrain.wet(on)}
+  function setWeather(w:Weather){weather=w;setDrizzle(w==='Garúa')}
   let disposed=false,env:ReturnType<PMREMGenerator['fromEquirectangular']>|undefined
   new HDRLoader().load('/textures/coastal-sky.hdr',hdr=>{
     if(disposed){hdr.dispose();return}
     const pmrem=new PMREMGenerator(renderer)
     env=pmrem.fromEquirectangular(hdr);scene.environment=env.texture;hdr.dispose();pmrem.dispose()
   })
-  let hour=10.5,chunkTick=1,timeScale=1/30,scale=1,frames=0,window_=0,frameNo=0
-  const clear=new Color('#c6d3d9'),grey=new Color('#c4c6c3'),dusk=new Color('#d7b293'),nightFog=new Color('#3a3433')
+  // One game minute every two seconds (a day lasts 48 minutes); afternoon start for warm, raking light.
+  let hour=14.5,chunkTick=1,timeScale=1/120,scale=1,frames=0,window_=0,frameNo=0
+  const clear=new Color('#b9cfe2'),grey=new Color('#c2c5c4'),dusk=new Color('#e0b48e'),nightFog=new Color('#2f2c33')
+  const hemiDay=new Color('#a9c8ef'),hemiGrey=new Color('#c4ccd2'),hemiNight=new Color('#9a7b62')
   const direction=new Vector3(),focus=new Vector3(),tmp=new Color()
   function resize() {
     const width=canvas.clientWidth||window.innerWidth,height=canvas.clientHeight||window.innerHeight
@@ -137,10 +150,10 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     const up=direction.y
     const daylight=smooth(-.1,.16,up), night=1-daylight
     const golden=daylight*(1-smooth(.05,.32,up))
-    const cloud=Math.min(1,cloudiness(hour)+(drizzle?.35:0))
+    const cloud=cloudiness(hour,weather)
     sky.position.copy(camera.position);sky.sunPosition.value.copy(direction);sky.visible=daylight>.02
-    sky.cloudCoverage.value=.35+.6*cloud;sky.cloudDensity.value=.35+.5*cloud
-    sky.turbidity.value=6+6*cloud;sky.rayleigh.value=.9-.6*cloud
+    sky.cloudCoverage.value=.18+.75*cloud;sky.cloudDensity.value=.3+.55*cloud
+    sky.turbidity.value=2.6+8*cloud;sky.rayleigh.value=1.7-1.2*cloud;sky.mieCoefficient.value=.004+.01*cloud
     // Sun below the horizon still lights the stratus deck from beneath at dusk.
     const lightDir=up<.06?direction.clone().setY(.06).normalize():direction
     // Focus the shadow box slightly ahead of the camera, snapped to texels to avoid swimming.
@@ -148,18 +161,19 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     const texel=sun.shadow.camera.right*2/Math.max(1,sun.shadow.mapSize.x)
     focus.x=Math.round(focus.x/texel)*texel;focus.z=Math.round(focus.z/texel)*texel
     sun.position.copy(focus).addScaledVector(lightDir,260);sun.target.position.copy(focus);sun.target.updateMatrixWorld()
-    sun.intensity=4.6*smooth(-.02,.25,up)*(1-.7*cloud)
-    sun.color.setRGB(1,.95-.25*golden,.86-.42*golden)
+    sun.intensity=4.1*smooth(-.02,.25,up)*(1-.74*cloud)
+    sun.color.setRGB(1,.96-.28*golden,.9-.48*golden)
     sun.shadow.intensity=1-.6*cloud
-    hemi.intensity=(.08+.22*daylight)*(1+.8*cloud*daylight)+.22*night
-    // At night the stratus deck glows sodium-orange from the city below.
-    hemi.color.setRGB(.55+.25*daylight+.35*night,.62+.22*daylight+.08*night,.78+.08*daylight-.3*night)
-    scene.environmentIntensity=.02+daylight*(.2+.32*cloud)
+    // Sky fill: blue under a clear sky, neutral grey under the stratus; sodium-orange glow at night.
+    hemi.intensity=(.1+.34*daylight)*(1+.9*cloud*daylight)+.3*night
+    hemi.color.copy(hemiDay).lerp(hemiGrey,cloud).lerp(hemiNight,night)
+    scene.environmentIntensity=.03+daylight*(.26+.4*cloud)
     tmp.copy(clear).lerp(grey,cloud).lerp(dusk,golden*(1-.5*cloud)).lerp(nightFog,night)
     fog.color.copy(tmp)
-    fog.density=.0019+.0008*cloud+.0006*night+(drizzle?.0016:0)+.0009*Math.max(0,1-Math.abs(terrain.edge(camera.position.x)-camera.position.z)/350)
+    fog.density=.0011+.0012*cloud+.0006*night+(drizzle?.0014:0)+.0007*Math.max(0,1-Math.abs(terrain.edge(camera.position.x)-camera.position.z)/350)
     ;(scene.background as Color).copy(fog.color)
-    renderer.toneMappingExposure=.95+.12*night-.1*(1-cloud)*daylight
+    renderer.toneMappingExposure=1.02+.1*night
+    foliageDay.value=daylight*(1-.4*cloud)
     landmarks.update(dt,camera.position,night)
     terrain.update(night);vehicleNight.value=night
     if(chunkTick>.26){
@@ -171,7 +185,9 @@ export async function createCityView(canvas:HTMLCanvasElement,quality:Quality='M
     if(effects)effects.render()
     else renderer.render(scene,camera)
   }
-  return {scene,camera,index,edge:terrain.edge,obstacles,collision,parkedCars:parked,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
+  if(WEATHERS.includes(new URLSearchParams(location.search).get('clima') as Weather))setWeather(new URLSearchParams(location.search).get('clima') as Weather)
+  return {scene,camera,index,edge:terrain.edge,coast:terrain.coast,groundY:terrain.groundY,signs:allSigns,obstacles,collision,parkedCars:parked,setHour,getHour:()=>hour,setQuality,setDrizzle,isDrizzling:()=>drizzle,render,
+    setWeather,getWeather:()=>weather,
     setTimeScale:(s:number)=>{timeScale=s},sun:direction,dispose:()=>{
     disposed=true;observer.disconnect();buildings.dispose();env?.dispose();asphalt.dispose();effects?.dispose();renderer.dispose()
   }}

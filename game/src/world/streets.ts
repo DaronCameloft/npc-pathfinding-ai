@@ -6,8 +6,8 @@ import { larcomarCut } from './malecon'
 import { POI, type Point } from './geography'
 import type { CityIndex, Street } from './city-index'
 import {
-  beachMaterial, cliffMaterial, curbMaterial, groundMaterial, lampHeadMaterial, lampPoolMaterial, paintMaterial,
-  seaMaterial, sidewalkMaterial, surfaceNight, surfaceWet, turfMaterial,
+  beachMaterial, cliffMaterial, curbMaterial, cyclewayMaterial, groundMaterial, lampHeadMaterial, lampPoolMaterial, paintMaterial,
+  paverMaterial, promenadeMaterial, seaMaterial, sidewalkMaterial, surfaceNight, surfaceWet, turfMaterial,
 } from '../render/surfaces'
 
 import { CLIFF_DROP, CLIFF_RUN } from './cliff'
@@ -22,7 +22,8 @@ export function buildTerrain(index: CityIndex) {
   const group = new Group()
   const asphalt = new MeshStandardNodeMaterial({ color: '#767b80', side: DoubleSide, roughness: .88, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
   const materials = {
-    road: asphalt, walk: sidewalkMaterial(), curb: curbMaterial(), white: paintMaterial(false), yellow: paintMaterial(true),
+    road: asphalt, walk: sidewalkMaterial(), paver: paverMaterial(), promenade: promenadeMaterial(), bike: cyclewayMaterial(),
+    curb: curbMaterial(), white: paintMaterial(false), yellow: paintMaterial(true),
     turf: turfMaterial(), ground: groundMaterial(), cliff: cliffMaterial(), beach: beachMaterial(), sea: seaMaterial(),
   }
   type Layer = keyof typeof materials
@@ -169,6 +170,27 @@ export function buildTerrain(index: CityIndex) {
     return false
   }
 
+  // Footway finish: stone pavers in parks and plazas, tan concrete on the Malecón, red bike lanes.
+  const parkBoxes = index.parks.map(ring => ({ ring, x0: Math.min(...ring.map(q => q[0])), x1: Math.max(...ring.map(q => q[0])), z0: Math.min(...ring.map(q => q[1])), z1: Math.max(...ring.map(q => q[1])) }))
+  function inPark([x, z]: Point) {
+    for (const b of parkBoxes) {
+      if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue
+      let hit = false
+      for (let i = 0, j = b.ring.length - 1; i < b.ring.length; j = i++) {
+        const [ax, az] = b.ring[i], [cx, cz] = b.ring[j]
+        if ((az > z) !== (cz > z) && x < (cx - ax) * (z - az) / (cz - az) + ax) hit = !hit
+      }
+      if (hit) return true
+    }
+    return false
+  }
+  function finish(road: Street, at: Point): Layer {
+    if (road.kind === 'cycleway') return 'bike'
+    const park = inPark(at)
+    if ((park || road.kind === 'pedestrian') && edge(at[0]) - at[1] < 160) return 'promenade'
+    return park || road.kind === 'pedestrian' ? 'paver' : 'walk'
+  }
+
   for (const road of index.roads) {
     const half = road.width / 2
     let travelled = 0, nextLamp = 12 + hashed(road.id ?? 1) * 10, side = 1
@@ -184,7 +206,7 @@ export function buildTerrain(index: CityIndex) {
         const n = Math.max(1, Math.ceil(len / 3))
         for (let k = 0; k < n; k++) {
           const t0 = len * k / n, t1 = len * (k + 1) / n, m: Point = [a[0] + ux * (t0 + t1) / 2, a[1] + uz * (t0 + t1) / 2]
-          if (!onCarriageway(m)) strip('walk', a, ux, uz, t0 - (k ? 0 : .2), t1 + (k === n - 1 ? .2 : 0), -half, half, WALK_Y + .01)
+          if (!onCarriageway(m)) strip(finish(road, m), a, ux, uz, t0 - (k ? 0 : .2), t1 + (k === n - 1 ? .2 : 0), -half, half, WALK_Y + .01)
         }
         travelled += len; continue
       }

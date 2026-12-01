@@ -31,16 +31,21 @@ function railingMaterial() {
   m.roughnessNode = float(.5); m.metalnessNode = float(.6)
   return m
 }
-/** Flower beds: dense green with red, pink and white blooms (Kennedy's begonias). */
+/**
+ * Flower beds planted in blocks of one or two colours, like Kennedy's begonias and the Malecón's
+ * magenta, lilac, white and lime patterns.
+ */
 function flowerMaterial() {
   const m = new MeshStandardNodeMaterial()
   const p: N = positionWorld
   const leaves = noise2(p.xz, 3, 2)
-  const bloom = noise2(p.xz, 6, 3), pick = noise2(p.xz.add(17), 1.3, 1)
-  const petal = mix(mix(vec3(.62, .05, .08), vec3(.86, .32, .52), step(.45, pick)), vec3(.88, .86, .82), step(.72, pick))
-  const c = mix(vec3(.06, .14, .04).mul(leaves.mul(.6).add(.7)), petal, step(.62, bloom))
+  const bloom = noise2(p.xz, 7, 3), block = noise2(p.xz, .18, 0), pick = noise2(p.xz.add(17), 1.3, 1)
+  const palette = (k: N): N => mix(mix(mix(vec3(.72, .015, .03), vec3(.75, .04, .34), step(.3, k)), vec3(.34, .07, .62), step(.5, k)),
+    mix(vec3(.9, .88, .84), vec3(.92, .62, .02), step(.85, k)), step(.68, k))
+  const petal = mix(palette(block), palette(fract(block.add(.37))), step(.7, pick))
+  const c = mix(vec3(.04, .13, .025).mul(leaves.mul(.6).add(.7)), petal, step(.42, bloom))
   m.colorNode = vec4(c, 1)
-  m.roughnessNode = float(.85)
+  m.roughnessNode = float(.8)
   return m
 }
 
