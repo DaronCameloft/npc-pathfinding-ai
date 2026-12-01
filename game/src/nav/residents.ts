@@ -46,6 +46,8 @@ export class Residents {
     this.spots=Array.from({length:18},(_,i)=>foot.closest(Math.cos(i*2.4)*(14+i*2),Math.sin(i*2.4)*(16+i*2)))
   }
   get featured(){return [...this.heroes,...this.patrols]}
+  /** Every engine-driven NPC (heroes, residents and patrols). */
+  get all(){return [...this.heroes,...this.crowd,...this.patrols]}
   get blocked(){return [...this.obstacles.values()]}
   private report(err:unknown){const msg=err instanceof Error?err.message:'Motor sin respuesta';if(this.routeError!==msg){this.notice(msg);this.routeError=msg}}
   start(){

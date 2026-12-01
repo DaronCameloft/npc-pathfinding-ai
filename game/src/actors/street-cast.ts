@@ -17,7 +17,7 @@ const upperQuat = new Quaternion(), lowerQuat = new Quaternion(), relative = new
 export class StreetCast {
   private agents = new Map<string, Agent>()
   private byCollider = new Map<number, Agent>()
-  constructor(private scene: Scene, private physics: StreetPhysics) {}
+  constructor(private scene: Scene, private physics: StreetPhysics, private ground: (x: number, z: number) => number = () => 0) {}
 
   upsert(id: string, x: number, z: number, yaw: number, kind: AgentKind) {
     let agent = this.agents.get(id)
@@ -27,16 +27,17 @@ export class StreetCast {
       const person = kind === 'pedestrian' ? makeAnimatedPerson(variant) ?? makePerson(variant) : undefined
       const root = person?.root ?? carInstance(kind === 'police' ? 2 : variant % 6, kind === 'police').root
       this.scene.add(root)
-      root.position.set(x, 0, z)
-      const hitbox = this.physics.characterHitbox(x, z)
+      const y = this.ground(x, z)
+      root.position.set(x, y, z)
+      const hitbox = this.physics.characterHitbox(x, z, y)
       if (!person) {
         hitbox.collider.setShape(new this.physics.R.Cuboid(0.92, 0.71, 2.03))
       }
-      agent = { kind, person, root, hitbox, target: new Vector3(x, 0, z), heading: yaw, speed: 0 }
+      agent = { kind, person, root, hitbox, target: new Vector3(x, y, z), heading: yaw, speed: 0 }
       this.agents.set(id, agent)
       this.byCollider.set(hitbox.collider.handle, agent)
     }
-    agent.target.set(x, 0, z)
+    agent.target.set(x, this.ground(x, z) + (kind === 'pedestrian' ? 0 : -.07), z)
     agent.heading = yaw
   }
   strike(handle: number, direction: Vector3) {
@@ -112,7 +113,7 @@ export class StreetCast {
       agent.root.position.copy(agent.target)
       agent.root.rotation.set(0, agent.heading, 0)
       if (agent.root.visible) agent.person?.animate(dt, agent.speed)
-      agent.hitbox.body.setNextKinematicTranslation({ x: agent.target.x, y: 0.88, z: agent.target.z })
+      agent.hitbox.body.setNextKinematicTranslation({ x: agent.target.x, y: agent.target.y + 0.88, z: agent.target.z })
       agent.hitbox.body.setNextKinematicRotation(agent.root.quaternion)
     }
   }

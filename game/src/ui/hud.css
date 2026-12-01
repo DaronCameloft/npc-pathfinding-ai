@@ -77,3 +77,12 @@ body.mapping #hud,body.mapping #toast,body.mapping #objective{display:none!impor
 .wm-legend{position:absolute;left:50%;bottom:3vh;transform:translateX(-50%);display:flex;gap:1.1rem;padding:.5rem .9rem;border-radius:999px;background:#0b0f12c8;border:1px solid #ffffff1c;font-size:.74rem;color:#d8d2c3;white-space:nowrap}
 .wm-legend span::before{content:"";display:inline-block;width:.8rem;height:.32rem;border-radius:2px;background:var(--c);margin-right:.4rem;vertical-align:middle}
 @media(max-width:720px){.wm-panel{top:auto;bottom:2vh;max-height:46vh}.wm-legend{display:none}#gps{max-width:80vw}}
+
+#weapons{position:absolute;left:50%;bottom:2.2vh;transform:translateX(-50%);display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;justify-content:center;max-width:70vw}
+#weapons span{display:flex;align-items:center;gap:.3rem;font:600 .8rem system-ui,sans-serif;color:#ffffffb0;padding:.28rem .6rem;border-radius:999px;background:#0b0f1299;border:1px solid #ffffff1f;backdrop-filter:blur(6px)}
+#weapons span kbd{background:#ffffff26;color:#fff;border:0;font-weight:700;padding:0 .35rem;border-radius:4px}
+#weapons span.on{color:#fff;background:#1c2a30d9;border-color:#ffb347}
+#weapons span.on kbd{background:#ffb347;color:#111}
+#weapons small{flex-basis:100%;text-align:center;font:500 .72rem system-ui,sans-serif;color:#ffffffa0;text-shadow:0 1px 2px #000}
+#weapons[hidden]{display:none}
+#lab-paths{font-size:.78rem;line-height:1.35;opacity:.85}

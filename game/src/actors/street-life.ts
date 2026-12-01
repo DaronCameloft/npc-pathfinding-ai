@@ -25,6 +25,12 @@ export interface StreetOptions {
   onVehicle?: (position: Vector3, yaw: number, halfW: number, halfL: number, speed: number) => number
   /** Positions of ambient pedestrians the AI drivers yield to. */
   pedestrians?: () => Vector3[]
+  /** Height the feet stand on at (x, z) for a body near height y (terrain, paving, Larcomar's levels). */
+  standY?: (x: number, z: number, y: number) => number
+  /** Road surface height for vehicles (terrain + asphalt). */
+  roadY?: (x: number, z: number) => number
+  /** Extra fixed collision triangles (Larcomar). */
+  solid?: Float32Array
 }
 
 const weapons = ['Puños', 'Pistola', 'Escopeta', 'Subfusil'] as const
@@ -42,6 +48,11 @@ const gunMaterial = new MeshStandardMaterial({ color: 0x384a4c, roughness: 0.66 
 const flashGeometry = new CircleGeometry(0.1, 6)
 const flashMaterial = new MeshBasicMaterial({ color: 0xffda88, side: DoubleSide })
 const markGeometry = new PlaneGeometry(0.105, 0.105)
+/** Bullet tracers and impact sparks: brief emissive streaks that make every shot readable. */
+const tracerGeometry = new BoxGeometry(1, 1, 1).translate(0, 0, .5)
+const tracerMaterial = new MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: .85, depthWrite: false })
+const sparkGeometry = new CircleGeometry(.16, 8)
+const sparkMaterial = new MeshBasicMaterial({ color: 0xfff0c0, transparent: true, opacity: .9, side: DoubleSide, depthWrite: false })
 const markMaterial = new MeshBasicMaterial({ color: 0x544e45, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 })
 const gameKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'Space',
   'KeyE', 'KeyR', 'KeyQ', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
@@ -68,7 +79,7 @@ export class StreetLife {
   private avatar = makeAnimatedPerson(7, { body: 'male', top: '#1f4f5a', bottom: '#22252b', skin: '#c99a74', hair: '#1a1310', hairStyle: 0, sleeves: .62, shorts: false, skirt: false }, false) ?? makePerson(0, true)
   private sound: StreetAudio
   private cast: StreetCast
-  private traffic: Traffic
+  readonly traffic: Traffic
   private debris: Debris
   private held = new Set<string>()
   private events = new AbortController()
@@ -94,6 +105,8 @@ export class StreetLife {
   private gun = new Group()
   private flash = new Mesh(flashGeometry, flashMaterial)
   private marks: Mesh[] = []
+  private tracers: { mesh: Mesh; spark: Mesh; life: number }[] = []
+  private tracerCursor = 0
   private driving?: StreetCar
   private boarding?: { car: StreetCar; timer: number }
   private clock = 0
@@ -114,8 +127,8 @@ export class StreetLife {
   constructor(private scene: Scene, private camera: PerspectiveCamera, private canvas: HTMLCanvasElement,
     private options: StreetOptions, private physics: StreetPhysics) {
     this.sound = new StreetAudio(camera)
-    this.cast = new StreetCast(scene, physics)
-    this.traffic = new Traffic(scene, physics, options.canWalk)
+    this.cast = new StreetCast(scene, physics, (x, z) => this.stand(x, z, 0))
+    this.traffic = new Traffic(scene, physics, options.canWalk, options.roadY ?? (() => 0), camera)
     this.debris = new Debris(scene, physics)
     if (options.pedestrians) this.traffic.pedestrians = options.pedestrians
     this.position.set(options.spawn[0], 0, options.spawn[1])
@@ -137,6 +150,7 @@ export class StreetLife {
     if (hand) { this.gun.position.set(-.02, .07, .05); this.gun.rotation.set(0, Math.PI / 2, -Math.PI / 2); this.gun.scale.setScalar(.9); hand.add(this.gun) }
     else this.avatar.root.add(this.gun)
     this.physics.addStatics(options.obstacles ?? [])
+    if (options.solid) this.physics.addSolid(options.solid)
     this.physics.stream(this.position.x, this.position.z)
     this.setRoads(options.roads ?? [])
     this.bindControls()
@@ -146,9 +160,13 @@ export class StreetLife {
     const t = this.driving?.physics.drive?.telemetry
     const interaction = this.boarding ? 'Abriendo puerta…' : this.driving?.rolled ? 'X · Enderezar el vehículo' : this.driving ? 'E · Bajar' : nearby ? 'E · Subir al ' + nearby.model.spec.name.toLowerCase() : ''
     return { health: Math.ceil(this.health), armor: Math.ceil(this.armor), speed: Math.round(this.runSpeed * 3.6),
-      vehicle: this.driving?.model.spec.name ?? '', radio: this.sound.radio, weapon: weapons[this.weapon], interaction,
+      vehicle: this.driving?.model.spec.name ?? '', radio: this.sound.radio, weapon: weapons[this.weapon], weaponIndex: this.weapon, interaction,
       gear: t ? (t.gear < 0 ? 'R' : Math.abs(t.speed) < .4 ? 'N' : String(t.ratio)) : '', revs: t?.revs ?? 0, skidding: t?.skidding ?? false }
   }
+  /** Floor under the feet (flat 0 when no ground function is given). */
+  private stand(x: number, z: number, y: number) { return this.options.standY?.(x, z, y) ?? 0 }
+  /** Height of the floor under the player right now. */
+  floor = 0
   setRoads(roads: Road[]) { this.traffic.seed(roads, this.options.spawn, this.options.signals) }
   setNight(night: boolean) { this.night = night }
   setBarrier(x:number,z:number,enabled:boolean) {
@@ -203,7 +221,7 @@ export class StreetLife {
   teleport(x: number, z: number) {
     this.boarding = undefined
     if (this.driving) this.exitCar()
-    this.position.set(x, 0, z)
+    this.position.set(x, this.floor = this.stand(x, z, .5), z)
     this.avatar.root.position.copy(this.position)
     this.velocityY = 0
     this.cameraSet = false
@@ -250,9 +268,10 @@ export class StreetLife {
         car.physics.body.setAngvel({ x: rollAxis.x * 5.8, y: 0, z: rollAxis.z * 5.8 }, true)
         car.physics.body.applyImpulse({ x: 0, y: car.physics.body.mass() * 2.2, z: 0 }, true)
       }
-      if (e.code === 'Space' && !this.driving && this.position.y <= 0.015) this.velocityY = 5
+      if (e.code === 'Space' && !this.driving && this.position.y <= this.floor + 0.02) this.velocityY = 5
       if (e.code.startsWith('Digit')) {
         this.weapon = Number(e.code.slice(5)) - 1
+        this.options.onMessage?.(weapons[this.weapon] + (this.weapon ? ' · clic para disparar, clic derecho para apuntar' : ' · clic para golpear'))
         this.gun.visible = this.weapon > 0
         this.gun.scale.z = [1, 1, 2, 1.5][this.weapon]
       }
@@ -345,7 +364,7 @@ export class StreetLife {
   private exitCar() {
     const car = this.driving!
     const exit = this.door(car)
-    this.position.set(exit.x, 0, exit.z)
+    this.position.set(exit.x, this.floor = this.stand(exit.x, exit.z, car.model.root.position.y + .5), exit.z)
     this.avatar.root.visible = true
     this.avatar.root.position.copy(this.position)
     this.sound.setVehicle()
@@ -393,10 +412,23 @@ export class StreetLife {
       else if (this.options.onMelee?.(origin, view, reach)) { this.options.onCrime?.(1); this.sound.impact(this.avatar.root, false) }
     }
   }
+  /** Draws a tracer from the muzzle to where the bullet stopped, with a spark there. */
+  private tracer(from: Vector3, direction: Vector3, length: number, impact: boolean) {
+    if (this.tracers.length < 8) {
+      const mesh = new Mesh(tracerGeometry, tracerMaterial), spark = new Mesh(sparkGeometry, sparkMaterial)
+      mesh.renderOrder = spark.renderOrder = 6; this.scene.add(mesh, spark); this.tracers.push({ mesh, spark, life: 0 })
+    }
+    const t = this.tracers[this.tracerCursor++ % this.tracers.length]
+    t.mesh.position.copy(from); t.mesh.lookAt(target.copy(direction).multiplyScalar(length).add(from))
+    t.mesh.scale.set(.025, .025, length); t.mesh.visible = true
+    t.spark.visible = impact; t.spark.position.copy(target); t.spark.lookAt(this.camera.position)
+    t.life = .07
+  }
   private hitSurface(from: Vector3, direction: Vector3, reach: number) {
     const hit = this.physics.ray(from, direction, reach)
     // Bodies in the crowd stop the bullet before walls or cars behind them.
     const body = this.options.onShot?.(from, direction, hit ? hit.timeOfImpact : reach) ?? Infinity
+    this.tracer(from, direction, Math.min(body, hit ? hit.timeOfImpact : reach), body < Infinity || !!hit)
     if (body < Infinity) { this.options.onCrime?.(2); return }
     if (!hit) return
     if (this.debris.strike(hit.collider.handle, direction, this.weapon === 2 ? 90 : 45)) return
@@ -418,7 +450,7 @@ export class StreetLife {
     if (this.boarding) axis.set(0, 0, 0)
     if (axis.lengthSq()) axis.normalize()
     // Inertia: accelerate quickly, stop a little slower; less control in the air.
-    const grounded = this.position.y <= 0.015
+    const grounded = this.position.y <= this.floor + 0.02
     const response = !grounded ? 1.5 : axis.lengthSq() ? (this.dodge > 0 ? 18 : 9) : 11
     target.copy(axis).multiplyScalar(axis.lengthSq() ? speed : 0)
     this.velocity.lerp(target, 1 - Math.exp(-dt * response))
@@ -430,10 +462,16 @@ export class StreetLife {
       // A hit at distance ~0 means we start inside a collider (a car drove into us): never block then.
       const hit = this.physics.ray(origin, forward, 0.34 + this.runSpeed * dt, undefined, false)
       const near = hit && hit.timeOfImpact > 0.02 ? hit : undefined
-      if (!near) {
+      // Two more rays at the shoulders keep the body out of wall corners (Larcomar's galleries).
+      const side = axis.set(forward.z, 0, -forward.x).multiplyScalar(.24)
+      const shoulder = (k: number) => { origin.set(p.x + side.x * k, p.y + .83, p.z + side.z * k); const h = this.physics.ray(origin, forward, 0.3 + this.runSpeed * dt, undefined, false); return h && h.timeOfImpact > 0.02 }
+      const blockedAhead = near || shoulder(1) || shoulder(-1)
+      if (!blockedAhead) {
         const dx = this.velocity.x * dt, dz = this.velocity.z * dt
-        if (this.options.canWalk(p.x + dx, p.z)) p.x += dx; else this.velocity.x *= 0.2
-        if (this.options.canWalk(p.x, p.z + dz)) p.z += dz; else this.velocity.z *= 0.2
+        // A floor more than a step above the feet is a wall (kerbs and stairs are fine).
+        const climb = (x: number, z: number) => this.options.canWalk(x, z) && this.stand(x, z, p.y) <= p.y + .45
+        if (climb(p.x + dx, p.z)) p.x += dx; else this.velocity.x *= 0.2
+        if (climb(p.x, p.z + dz)) p.z += dz; else this.velocity.z *= 0.2
       } else this.velocity.multiplyScalar(0.3)
       // Face the movement, or the camera while aiming a weapon.
       const aiming = this.weapon > 0 && (this.guarding || this.firing)
@@ -443,12 +481,16 @@ export class StreetLife {
       rotation.setFromAxisAngle(vertical, this.yaw + Math.PI)
       this.avatar.root.quaternion.slerp(rotation, 1 - Math.exp(-dt * 20))
     }
+    // Vertical: gravity towards the floor under the feet; stairs and kerbs going down snap smoothly.
+    const floor = this.floor = this.stand(this.position.x, this.position.z, this.position.y)
     this.velocityY -= 12.7 * dt
-    this.position.y = Math.max(0, this.position.y + this.velocityY * dt)
-    if (this.position.y === 0) this.velocityY = 0
+    let y = this.position.y + this.velocityY * dt
+    if (this.velocityY <= 0 && y > floor && y - floor < .4 && this.position.y - floor < .45) y = Math.max(floor, this.position.y - Math.max(.04, 4 * dt))
+    if (y <= floor) { y = floor; this.velocityY = 0 }
+    this.position.y = y
     this.avatar.root.position.copy(this.position)
     this.avatar.animate(dt, this.runSpeed, crouch, this.guarding || this.weapon > 0,
-      this.boarding ? Math.sin(this.boarding.timer * Math.PI * 2) : this.attackTime / 0.28, this.combo, this.weapon, this.position.y > .05)
+      this.boarding ? Math.sin(this.boarding.timer * Math.PI * 2) : this.attackTime / 0.28, this.combo, this.weapon, this.position.y > floor + .3)
   }
   /**
    * Crash detection with AI traffic: just before contact (footprints within ~0.7 m and closing faster
@@ -518,7 +560,7 @@ export class StreetLife {
     const hit = this.physics.ray(target, view, distance + 0.15, car?.physics.collider, false)
     const actual = hit ? Math.max(0.38, Math.min(distance, hit.timeOfImpact - 0.18)) : distance
     origin.copy(target).addScaledVector(view, actual)
-    origin.y = Math.max(0.3, origin.y)
+    origin.y = Math.max((car ? car.model.root.position.y : this.floor) + 0.3, origin.y)
     if (!this.cameraSet || hit) this.camera.position.copy(origin)
     else this.camera.position.lerp(origin, 1 - Math.exp(-dt * (car ? 9 : 14)))
     this.camera.lookAt(target)
@@ -541,6 +583,7 @@ export class StreetLife {
     this.comboTimeout -= dt
     this.dodge -= dt
     this.flash.visible = this.weapon > 0 && this.attackTime > 0.238
+    for (const t of this.tracers) if (t.life > 0) { t.life -= dt; if (t.life <= 0) t.mesh.visible = t.spark.visible = false }
     if (this.firing && this.weapon === 3) this.attack()
     if (this.boarding) {
       this.boarding.timer -= dt
@@ -614,6 +657,7 @@ export class StreetLife {
     this.avatar.root.removeFromParent()
     for (const car of this.traffic.cars) car.model.root.removeFromParent()
     for (const mark of this.marks) mark.removeFromParent()
+    for (const t of this.tracers) { t.mesh.removeFromParent(); t.spark.removeFromParent() }
     for (const light of this.headlights) { light.removeFromParent(); light.target.removeFromParent(); light.dispose() }
     this.physics.dispose()
   }

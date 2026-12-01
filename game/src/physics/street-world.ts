@@ -34,6 +34,15 @@ export class StreetPhysics {
     this.floor = this.world.createCollider(R.ColliderDesc.cuboid(5000, 0.2, 5000).setTranslation(0, -0.2, 0).setFriction(0.95))
   }
 
+  /** Fixed triangle soup (walls, rails, floors and ceilings of a modelled landmark). */
+  addSolid(vertices: Float32Array) {
+    if (vertices.length < 9) return
+    const indices = new Uint32Array(vertices.length / 3)
+    for (let i = 0; i < indices.length; i++) indices[i] = i
+    const body = this.world.createRigidBody(this.R.RigidBodyDesc.fixed())
+    const desc = this.R.ColliderDesc.trimesh(vertices, indices)
+    if (desc) this.world.createCollider(desc.setFriction(.8), body)
+  }
   /** Static boxes (parked cars) created with the streamed tiles they fall in. */
   addStatics(boxes: { x: number; z: number; yaw: number; hw: number; hl: number; hh: number; id?: number }[]) {
     for (const b of boxes) {
@@ -156,16 +165,16 @@ export class StreetPhysics {
       wheel.position.y = car.offset + 0.055 - (car.controller.wheelSuspensionLength(i) ?? 0.29)
     }
   }
-  poseCar(car: VehicleBody, x: number, z: number, yaw: number) {
-    car.body.setNextKinematicTranslation({ x, y: car.offset, z })
+  poseCar(car: VehicleBody, x: number, z: number, yaw: number, y = 0) {
+    car.body.setNextKinematicTranslation({ x, y: car.offset + y, z })
     car.body.setNextKinematicRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) })
   }
   ray(origin: Vector3, direction: Vector3, length: number, omit?: Collider, sensors = true) {
     return this.world.castRayAndGetNormal(new this.R.Ray(origin, direction), length, true,
       sensors ? undefined : this.R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, omit)
   }
-  characterHitbox(x: number, z: number) {
-    const body = this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x, 0.88, z))
+  characterHitbox(x: number, z: number, y = 0) {
+    const body = this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y + 0.88, z))
     const collider = this.world.createCollider(this.R.ColliderDesc.capsule(0.6, 0.285).setSensor(true), body)
     return { body, collider }
   }

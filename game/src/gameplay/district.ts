@@ -5,9 +5,11 @@ import { algorithms, api, queue, register, type Run } from '../nav/api-client'
 import { FOOT, ROAD, Grid } from '../nav/navgrid'
 import { Residents } from '../nav/residents'
 import { Overlay } from '../nav/lab-overlay'
+import { PathDebug } from '../nav/path-debug'
 import { POI, type Point } from '../world/geography'
 import type { CityIndex } from '../world/city-index'
-type View={scene:Scene;camera:PerspectiveCamera;index:CityIndex;getHour:()=>number;collision:{walk:(x:number,z:number)=>boolean};obstacles?:{x:number;z:number;yaw:number;hw:number;hl:number;hh:number}[]}
+type View={scene:Scene;camera:PerspectiveCamera;index:CityIndex;getHour:()=>number;collision:{walk:(x:number,z:number)=>boolean};obstacles?:{x:number;z:number;yaw:number;hw:number;hl:number;hh:number}[]
+  standY:(x:number,z:number,y?:number)=>number;groundY:(x:number,z:number)=>number;mall?:{solid:Float32Array;walks:[number,number,number,number,number,number][]}}
 const get=(id:string)=>document.getElementById(id)!
 export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s:string)=>void){
   const [foot,road]=await Promise.all([Grid.load(FOOT),Grid.load(ROAD)])
@@ -20,10 +22,19 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
     onMelee:(o,d,r)=>crowd?.melee(o,d,r)??false,onShot:(o,d,r)=>crowd?.shoot(o,d,r)??Infinity,
     onVehicle:(p,y,w,l,s)=>crowd?.vehicle(p,y,w,l,s)??0,
     pedestrians:()=>crowd?crowd.walkers.filter(w=>w.down<=0&&w.person.root.visible).map(w=>w.person.root.position):[],
+    standY:(x,z,y)=>view.standY(x,z,y),roadY:(x,z)=>view.groundY(x,z)+.015,solid:view.mall?.solid,
   })
   const residents=new Residents(foot,road,life,notice)
   // Ambient pedestrians on sidewalks and park paths (independent of the pathfinding engine).
-  crowd=new Crowd(view.scene,view.index.roads)
+  crowd=new Crowd(view.scene,view.index.roads,{camera:view.camera,stand:(x,z)=>view.standY(x,z,0),walks:view.mall?.walks??[],
+    skip:(x,z)=>!!(view as {larcomar?:{inOwned:(x:number,z:number)=>boolean}}).larcomar?.inOwned(x,z)})
+  // F3: planned paths of every nearby agent (walkers' A*, drivers' next turns, engine routes).
+  const paths=new PathDebug(view.scene,{
+    walkers:()=>crowd?crowd.walkers.map(k=>({pts:crowd!.upcoming(k),state:crowd!.state(k),expanded:k.expanded})):[],
+    cars:()=>life.traffic.cars.filter(c=>c.lane).map(c=>life.traffic.upcoming(c)),
+    engine:()=>residents.all.map(a=>({cells:a.remaining(),y:0})),
+    ground:(x,z)=>view.standY(x,z,0),
+  })
   const status=(text:string)=>get('engine').textContent=text
   let connecting=false
   async function connect(){
@@ -50,7 +61,7 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
   const screen=new Vector3()
   let pointer={x:0,y:0}
   canvas.addEventListener('pointermove',e=>{const r=canvas.getBoundingClientRect();pointer={x:(e.clientX-r.left)/r.width*2-1,y:1-(e.clientY-r.top)/r.height*2}})
-  function toggleLab(){overlay.show(!overlay.visible);get('lab').hidden=!overlay.visible}
+  function toggleLab(){overlay.show(!overlay.visible);paths.show(overlay.visible);get('lab').hidden=!overlay.visible}
   function runsTable(runs:Run[]){
     const target=get('lab-runs');target.replaceChildren()
     const t=document.createElement('table')
@@ -98,13 +109,16 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
   function update(dt:number){
     life.setNight(view.getHour()<6||view.getHour()>18.3)
     if(active)residents.update(dt,[life.position.x,life.position.z])
-    life.update(dt);crowd!.update(dt,life.position,view.camera.position);overlay.update(dt,residents.featured)
+    life.update(dt);crowd!.update(dt,life.position,view.camera.position);overlay.update(dt,residents.featured);paths.update(dt,view.camera.position)
     uiTime+=dt;if(uiTime<.1)return
     uiTime=0;lastPosition=[life.position.x,life.position.z]
     const h=view.getHour(),s=life.status
     get('clock').textContent=String(Math.floor(h)).padStart(2,'0')+':'+String(Math.floor((h%1)*60)).padStart(2,'0')
     ;(get('health') as HTMLMeterElement).value=s.health;(get('armor') as HTMLMeterElement).value=s.armor
     get('equipment').textContent=s.vehicle?'':s.weapon
+    get('weapons').hidden=Boolean(s.vehicle)||free
+    get('weapons').querySelectorAll<HTMLElement>('span').forEach(e=>e.classList.toggle('on',e.dataset.w===String(s.weaponIndex)))
+    if(paths.visible)get('lab-paths').textContent=paths.summary
     get('speedo').hidden=!s.vehicle
     if(s.vehicle){
       get('speed').textContent=String(s.speed);get('vehicle').textContent=s.vehicle;get('radio').textContent=s.radio&&s.radio!=='Apagada'?'♪ '+s.radio:''
@@ -119,6 +133,6 @@ export async function enterDistrict(view:View,canvas:HTMLCanvasElement,notice:(s
     if(residents.lastRepair.length)get('replan').textContent='Reexpansión · '+residents.lastRepair.map(p=>(algorithms[p.algoritmo]??p.algoritmo)+' '+p.metricas.nodos_expandidos+' celdas').join(' / ')
   }
   return {life,residents,overlay,foot,road,crowd,toggleLab,compare,update,
-    active(value:boolean,flight:boolean){active=value;free=flight;life.setActive(value&&!flight);if(!value){overlay.show(false);get('lab').hidden=true}},
+    active(value:boolean,flight:boolean){active=value;free=flight;life.setActive(value&&!flight);if(!value){overlay.show(false);paths.show(false);get('lab').hidden=true}},
     teleport(p:Point){life.teleport(...foot.snap(p))},get position(){return lastPosition}}
 }
