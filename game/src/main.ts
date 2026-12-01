@@ -192,4 +192,15 @@ function nextIndex(route:Point[],at:Point){
   for(let i=best;i<route.length;i++)if(Math.hypot(route[i][0]-at[0],route[i][1]-at[1])>12)return i
   return route.length-1
 }
-boot().catch(e=>{el('engine').textContent='Error al abrir la ciudad · '+e.message;console.error(e)})
+/** Plain-language reason when the browser hands out neither WebGPU nor WebGL (GPU disabled after crashes). */
+async function graphicsProblem(){
+  const adapter=await navigator.gpu?.requestAdapter().catch(()=>null)
+  if(adapter)return ''
+  if(document.createElement('canvas').getContext('webgl2'))return ''
+  return 'El navegador tiene la aceleración gráfica desactivada (suele pasar si la GPU se reinició varias veces por falta de memoria). Cierra el navegador por completo y vuelve a abrirlo, o entra a chrome://restart.'
+}
+boot().catch(async e=>{
+  console.error(e)
+  el('engine').textContent=(await graphicsProblem())||'Error al abrir la ciudad · '+e.message
+  el('retry').hidden=true
+})
