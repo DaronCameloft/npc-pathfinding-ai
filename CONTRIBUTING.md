@@ -41,7 +41,7 @@ type(scope): description
 | `perf` | Mejora de rendimiento |
 | `ci` | Integración continua |
 
-Scopes: `engine`, `algorithms`, `api`, `web`, `unity`, `data`, `results`, `docs`, `ci`, `repo`.
+Scopes: `engine`, `algorithms`, `api`, `web`, `game`, `unity`, `data`, `results`, `docs`, `ci`, `repo`.
 
 Ejemplos:
 

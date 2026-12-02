@@ -1,0 +1,7 @@
+﻿Modelos de vehículos (Sketchfab, CC-BY-4.0), optimizados con tools/import-vehicles.ts:
+- "2022 Aston Martin DBX Straight Six" de Res1n — https://sketchfab.com/3d-models/2022-aston-martin-dbx-straight-six-fd22bda3760644dfaa77de7b97c83ead
+- "Ford F150" de 01 (brayaj691) — https://sketchfab.com/3d-models/ford-f150-6fc70619af194e1f97b90ca42b90e40c
+- "RAM 3500" de 01 (brayaj691) — https://sketchfab.com/3d-models/ram-3500-071b72f190de423b853907184bc55505
+- "Dodge Ram 3500 HD" de Nieve5677 — https://sketchfab.com/3d-models/dodge-ram-3500-hd-6eb4091b190f4a11813861d10a46f3ed
+- "Nissan Skyline GTR R34 V-Spec" de VTDAT23 — https://sketchfab.com/3d-models/nissan-skyline-gtr-r34-v-spec-f9092ec88b334fbcb0f99e1523271aca
+Licencia: http://creativecommons.org/licenses/by/4.0/ — modificados (escala, simplificación, materiales).

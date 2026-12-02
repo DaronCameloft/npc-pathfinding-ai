@@ -1,0 +1,33 @@
+{
+  "name": "lima-nocturna-miraflores",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
+    "preview": "vite preview",
+    "osm": "tsx tools/fetch-osm.ts",
+    "city": "tsx tools/build-city.ts",
+    "navgrid": "tsx tools/build-navgrid.ts"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "earcut": "3.2.4",
+    "meshoptimizer": "1.3.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/earcut": "3.0.0",
+    "@types/node": "26.6.11",
+    "@types/three": "0.187.0",
+    "sharp": "^0.35.6",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}
